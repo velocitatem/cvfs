@@ -29,6 +29,18 @@ def validate_patchset(
             baseline = len(block.text.strip()) or 1
             if len(patch.new_value.strip()) / baseline > max_growth_ratio:
                 raise PatchValidationError("Patch grows text beyond ATS safe threshold")
+        if patch.operation == PatchOperation.REORDER_SECTION:
+            target_index = (
+                patch.metadata.get("target_index") if patch.metadata else None
+            )
+            if not isinstance(target_index, int):
+                raise PatchValidationError(
+                    "reorder_section requires integer metadata.target_index"
+                )
+            if target_index < 0 or target_index >= len(document.blocks):
+                raise PatchValidationError(
+                    "reorder_section target_index is outside block range"
+                )
         if (
             patch.operation
             in {PatchOperation.REMOVE_BLOCK, PatchOperation.SUPPRESS_BLOCK}

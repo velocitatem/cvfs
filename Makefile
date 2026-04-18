@@ -1,7 +1,7 @@
 # Makefile - Ultiplate Template
 .PHONY: help init bootstrap venv deps lock envlink fmt lint type test clean doctor
 .PHONY: up down logs ps rebuild
-.PHONY: dev run.webapp run.webapp.simple run.backend run.worker run.ml
+.PHONY: dev run.webapp run.webapp.simple run.backend run.worker run.ml run.mcp
 .PHONY: lift lift.minio lift.tensorboard lift.mlflow lift.logging lift.database
 .PHONY: etl train infer seed
 .PHONY: nx.graph nx.projects nx.affected
@@ -139,6 +139,9 @@ run.worker: ## Start Celery worker (requires redis)
 
 run.ml: ## Start ML inference server (FastAPI)
 	@$(NX) run ml:dev
+
+run.mcp: ## Start CVFS MCP server
+	@$(NX) run mcp-cvfs:dev
 
 ## ── ML Workflow ──────────────────────────────────────────────────────────────
 

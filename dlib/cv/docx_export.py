@@ -31,11 +31,6 @@ def _replace_para_text(para, new_text: str) -> None:
     first.text = new_text
 
 
-def _remove_paragraph(paragraph) -> None:
-    p = paragraph._element
-    p.getparent().remove(p)
-
-
 def generate_patched_docx(
     original_bytes: bytes, structured_blocks: list[dict]
 ) -> bytes:
@@ -50,9 +45,17 @@ def generate_patched_docx(
     doc = Document(BytesIO(original_bytes))
     path_map = _path_to_para_map(doc)
 
-    original_paths = set(path_map.keys())
-    patched = {b["path"]: b["text"] for b in structured_blocks}
-    patched_paths = set(patched.keys())
+    patched = {
+        b.get("path"): b.get("text", "")
+        for b in structured_blocks
+        if isinstance(b, dict) and b.get("path")
+    }
+    desired_paths = [
+        b.get("path")
+        for b in structured_blocks
+        if isinstance(b, dict) and b.get("path") in path_map
+    ]
+    desired_paths = [path for path in desired_paths if isinstance(path, str)]
 
     # Apply text replacements first (indices stay stable)
     for path, new_text in patched.items():
@@ -63,13 +66,37 @@ def generate_patched_docx(
         if para.text.strip() != new_text:
             _replace_para_text(para, new_text)
 
-    # Remove blocks no longer present; process in reverse index order
-    removed = sorted(
-        [path_map[p] for p in (original_paths - patched_paths) if p in path_map],
-        reverse=True,
-    )
-    for idx in removed:
-        _remove_paragraph(doc.paragraphs[idx])
+    # Reorder and remove paragraph blocks to mirror structured block order.
+    paragraph_elements = {
+        path: doc.paragraphs[idx]._element for path, idx in path_map.items()
+    }
+    current_paths = [path for path, _ in sorted(path_map.items(), key=lambda kv: kv[1])]
+    kept_paths = [path for path in desired_paths if path in paragraph_elements]
+
+    body = doc._body._element
+    children = list(body)
+    tracked_elements = [
+        paragraph_elements[path]
+        for path in current_paths
+        if paragraph_elements[path] in children
+    ]
+
+    if tracked_elements:
+        first_index = min(children.index(elem) for elem in tracked_elements)
+    else:
+        first_index = len(children)
+
+    for elem in tracked_elements:
+        if elem.getparent() is body:
+            body.remove(elem)
+
+    insert_index = first_index
+    for path in kept_paths:
+        elem = paragraph_elements.get(path)
+        if elem is None:
+            continue
+        body.insert(insert_index, elem)
+        insert_index += 1
 
     out = BytesIO()
     doc.save(out)

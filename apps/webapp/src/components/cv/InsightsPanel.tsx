@@ -8,7 +8,7 @@ function Bar({ rate, positive }: { rate: number; positive?: boolean }) {
             <div style={{
                 width: `${Math.round(rate * 100)}%`,
                 height: '100%',
-                background: positive === false ? '#ef4444' : rate >= 0.6 ? '#22c55e' : rate >= 0.4 ? '#f59e0b' : '#94a3b8',
+                background: positive === false ? 'var(--danger)' : rate >= 0.6 ? 'var(--ok)' : rate >= 0.4 ? 'var(--warn)' : 'var(--text-faint)',
                 borderRadius: 3,
                 transition: 'width 0.3s',
             }} />
@@ -17,7 +17,7 @@ function Bar({ rate, positive }: { rate: number; positive?: boolean }) {
 }
 
 function Pct({ v }: { v: number }) {
-    return <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 12, fontWeight: 600, color: v >= 0.6 ? '#16a34a' : v >= 0.4 ? '#d97706' : '#6b7280' }}>{Math.round(v * 100)}%</span>;
+    return <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 12, fontWeight: 600, color: v >= 0.6 ? 'var(--ok)' : v >= 0.4 ? 'var(--warn)' : 'var(--text-muted)' }}>{Math.round(v * 100)}%</span>;
 }
 
 export default function InsightsPanel({ data }: { data: InsightsResult | null }) {
@@ -100,25 +100,25 @@ export default function InsightsPanel({ data }: { data: InsightsResult | null })
                     <div className="label" style={{ marginBottom: 8 }}>Keyword signals</div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                         <div>
-                            <div style={{ fontSize: 11, color: '#16a34a', fontWeight: 600, marginBottom: 6 }}>Positive signals</div>
+                            <div style={{ fontSize: 11, color: 'var(--ok)', fontWeight: 600, marginBottom: 6 }}>Positive signals</div>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                                 {data.top_positive_keywords.map(k => (
                                     <div key={k.keyword} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                         <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--text)' }}>{k.keyword}</span>
-                                        <span style={{ fontSize: 11, color: '#16a34a' }}>+{k.positive_count} ({k.lift}×)</span>
+                                        <span style={{ fontSize: 11, color: 'var(--ok)' }}>+{k.positive_count} ({k.lift}×)</span>
                                     </div>
                                 ))}
                             </div>
                         </div>
                         <div>
-                            <div style={{ fontSize: 11, color: '#dc2626', fontWeight: 600, marginBottom: 6 }}>Negative signals</div>
+                            <div style={{ fontSize: 11, color: 'var(--danger)', fontWeight: 600, marginBottom: 6 }}>Negative signals</div>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                                 {data.top_negative_keywords.length === 0
                                     ? <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>None yet</span>
                                     : data.top_negative_keywords.map(k => (
                                         <div key={k.keyword} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                             <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--text)' }}>{k.keyword}</span>
-                                            <span style={{ fontSize: 11, color: '#dc2626' }}>{k.negative_count}×</span>
+                                            <span style={{ fontSize: 11, color: 'var(--danger)' }}>{k.negative_count}×</span>
                                         </div>
                                     ))}
                             </div>

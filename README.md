@@ -39,6 +39,7 @@ graph TD
 - **Branch your CV like code.** Spin up role and company variants in seconds without cloning files or losing lineage.
 - **Tailor faster with guardrailed AI.** Generate constrained suggestions, review diffs, and accept only what improves relevance.
 - **Ship polished versions confidently.** Publish immutable DOCX/PDF artifacts to stable links that never break after edits.
+- **Plug directly into LLM clients.** Use the bundled MCP server for branch-aware, block-level resume tailoring in Claude Desktop or Cursor.
 - **Run on production-ready primitives.** FastAPI, Postgres, MinIO, Redis, and Celery separate user flows from heavy background processing.
 
 ## Quick start
@@ -121,6 +122,7 @@ apps/
   webapp-minimal/    # Streamlit prototype (optional)
   backend/fastapi/   # FastAPI service with routers, schemas, services
   backend/flask/     # Alternative API (mostly unused)
+  mcp-cvfs/          # MCP server exposing branch + patch tools to LLM clients
   worker/            # Celery worker + job modules
 alveslib/            # Shared logging/agent utilities
 dlib/                # CV parser + patch engine + storage helpers
@@ -138,6 +140,7 @@ Makefile             # Developer entrypoints
 | `make dev` | Start the Next.js app (`bun x nx run webapp:dev`). |
 | `make run.backend` | Launch FastAPI (switchable `BACKEND_MODE`). |
 | `make run.worker` | Start Celery worker (requires Redis & MinIO). |
+| `make run.mcp` | Start MCP server for AI tool integrations. |
 | `make lift.minio` | Local MinIO server + console for artifact testing. |
 | `make lift.database` | Start Postgres (compose profile). |
 | `make up` | Bring up redis + worker for background jobs. |
@@ -145,6 +148,11 @@ Makefile             # Developer entrypoints
 | `make test` | Run pytest (unit/integration suites). |
 
 Use `bun x nx affected -t lint,test,build` before PRs to run fine-grained checks.
+
+## MCP + AI workflow
+- **Server:** `apps/mcp-cvfs/server.py` exposes `list_branches`, `read_branch`, `create_branch`, and `patch_block`.
+- **Skill prompt:** `docs/cvfs-skill.md` provides a reusable instruction template for AI assistants.
+- **Run locally:** `cd apps/mcp-cvfs && uv run server.py`.
 
 ## Deployment notes
 - **Docker images:** `docker/backend-fastapi.Dockerfile`, `docker/webapp.Dockerfile`, and `docker/worker.Dockerfile` bake env args for Dokploy. The web build now receives `API_BASE_URL` so rewrites point at the deployed backend.

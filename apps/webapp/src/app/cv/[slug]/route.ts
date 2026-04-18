@@ -5,7 +5,7 @@ export async function GET(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await params;
-  const backend = process.env.API_BASE_URL ?? 'http://localhost:9812';
+  const backend = process.env.API_BASE_URL ?? 'http://localhost:8080';
 
   try {
     const res = await fetch(`${backend}/api/v1/public/${encodeURIComponent(slug)}/pdf`, {

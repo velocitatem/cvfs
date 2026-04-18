@@ -12,7 +12,6 @@ function buildTree(versions: Version[]): TreeNode | null {
         const pid = node.version.parent_version_id;
         if (!pid) { root = node; } else { map.get(pid)?.children.push(node); }
     }
-    // annotate each node with total ancestor patch count
     function annotate(node: TreeNode, inherited: number) {
         node.ancestorPatchCount = inherited;
         for (const child of node.children) annotate(child, inherited + node.version.patches.length);
@@ -23,13 +22,13 @@ function buildTree(versions: Version[]): TreeNode | null {
 
 export function versionToMarkdown(version: Version, parentName?: string): string {
     const header = `## ${version.version_label || version.branch_name}${parentName ? ` (from ${parentName})` : ''}`;
-    const blocks = (version.structured_blocks ?? []).map(b =>
-        `[${b.path}] ${b.block_type}: ${b.text}`
+    const blocks = (version.structured_blocks ?? []).map(block =>
+        `[${block.path}] ${block.block_type}: ${block.text}`
     ).join('\n');
     return `${header}\n\n${blocks || '(no blocks)'}`;
 }
 
-const DOT_COLORS = ['#0a0a0a', '#2563eb', '#7c3aed', '#059669', '#d97706', '#dc2626', '#0891b2'];
+const DOT_COLORS = ['#0f172a', '#2563eb', '#0891b2', '#059669', '#d97706', '#dc2626', '#1d4ed8'];
 
 function Node({ node, depth, selectedId, onSelect, onDelete, onCopyMarkdown, onPropagate, colorIndex = 0 }: {
     node: TreeNode; depth: number; selectedId: string | null;
@@ -42,16 +41,16 @@ function Node({ node, depth, selectedId, onSelect, onDelete, onCopyMarkdown, onP
     const [open, setOpen] = useState(true);
     const [hovered, setHovered] = useState(false);
     const [copied, setCopied] = useState(false);
-    const v = node.version;
-    const isRoot = !v.parent_version_id;
-    const isSelected = v.id === selectedId;
+    const version = node.version;
+    const isRoot = !version.parent_version_id;
+    const isSelected = version.id === selectedId;
     const dotColor = DOT_COLORS[colorIndex % DOT_COLORS.length];
     const hasChildren = node.children.length > 0;
-    const canPropagate = hasChildren && v.patches.length > 0;
+    const canPropagate = hasChildren && version.patches.length > 0;
 
-    const handleCopy = (e: MouseEvent) => {
-        e.stopPropagation();
-        onCopyMarkdown?.(v.id);
+    const handleCopy = (event: MouseEvent) => {
+        event.stopPropagation();
+        onCopyMarkdown?.(version.id);
         setCopied(true);
         setTimeout(() => setCopied(false), 1500);
     };
@@ -66,7 +65,7 @@ function Node({ node, depth, selectedId, onSelect, onDelete, onCopyMarkdown, onP
             )}
 
             <div
-                onClick={() => onSelect(v.id)}
+                onClick={() => onSelect(version.id)}
                 onMouseEnter={() => setHovered(true)}
                 onMouseLeave={() => setHovered(false)}
                 style={{
@@ -78,7 +77,7 @@ function Node({ node, depth, selectedId, onSelect, onDelete, onCopyMarkdown, onP
                 }}
             >
                 <button
-                    onClick={e => { e.stopPropagation(); setOpen(o => !o); }}
+                    onClick={event => { event.stopPropagation(); setOpen(value => !value); }}
                     style={{
                         width: 12, height: 12, display: 'flex', alignItems: 'center',
                         justifyContent: 'center', cursor: 'pointer', background: 'none',
@@ -106,21 +105,19 @@ function Node({ node, depth, selectedId, onSelect, onDelete, onCopyMarkdown, onP
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                     color: isSelected ? 'var(--text)' : isRoot ? 'var(--text)' : 'var(--text-muted)',
                 }}>
-                    {v.version_label || v.branch_name}
+                    {version.version_label || version.branch_name}
                 </span>
 
-                {/* own patch count */}
-                {v.patches.length > 0 && (
+                {version.patches.length > 0 && (
                     <span style={{
                         fontSize: 10, color: 'var(--text-faint)',
                         background: 'var(--hover)', padding: '1px 4px',
                         borderRadius: 3, flexShrink: 0,
                     }}>
-                        {v.patches.length}
+                        {version.patches.length}
                     </span>
                 )}
 
-                {/* ancestor patch indicator on non-root branches */}
                 {!isRoot && node.ancestorPatchCount > 0 && (
                     <span
                         title={`${node.ancestorPatchCount} patch${node.ancestorPatchCount !== 1 ? 'es' : ''} inherited from ancestors`}
@@ -150,11 +147,10 @@ function Node({ node, depth, selectedId, onSelect, onDelete, onCopyMarkdown, onP
                     </button>
                 )}
 
-                {/* propagate button: version has own patches and has children */}
                 {hovered && canPropagate && onPropagate && (
                     <button
-                        onClick={e => { e.stopPropagation(); onPropagate(v.id); }}
-                        title={`Propagate ${v.patches.length} patch${v.patches.length !== 1 ? 'es' : ''} to children`}
+                        onClick={event => { event.stopPropagation(); onPropagate(version.id); }}
+                        title={`Propagate ${version.patches.length} patch${version.patches.length !== 1 ? 'es' : ''} to children`}
                         aria-label="Propagate patches to children"
                         style={{
                             width: 18, height: 18, display: 'flex', alignItems: 'center',
@@ -169,13 +165,13 @@ function Node({ node, depth, selectedId, onSelect, onDelete, onCopyMarkdown, onP
 
                 {!isRoot && onDelete && hovered && (
                     <button
-                        onClick={e => { e.stopPropagation(); onDelete(v.id); }}
+                        onClick={event => { event.stopPropagation(); onDelete(version.id); }}
                         title="Delete branch"
                         aria-label="Delete branch"
                         style={{
                             width: 18, height: 18, display: 'flex', alignItems: 'center',
                             justifyContent: 'center', cursor: 'pointer', background: 'none',
-                            border: 'none', padding: 0, color: '#dc2626', flexShrink: 0,
+                            border: 'none', padding: 0, color: 'var(--danger)', flexShrink: 0,
                             borderRadius: 3, fontSize: 14, lineHeight: 1,
                         }}
                     >
@@ -187,10 +183,10 @@ function Node({ node, depth, selectedId, onSelect, onDelete, onCopyMarkdown, onP
             {open && hasChildren && (
                 <div style={{
                     marginLeft: depth > 0 ? 22 : 14,
-                    borderLeft: `1px solid var(--border)`,
+                    borderLeft: '1px solid var(--border)',
                     paddingLeft: 0,
                 }}>
-                    {node.children.map((child, i) => (
+                    {node.children.map((child, index) => (
                         <Node
                             key={child.version.id}
                             node={child}
@@ -200,7 +196,7 @@ function Node({ node, depth, selectedId, onSelect, onDelete, onCopyMarkdown, onP
                             onDelete={onDelete}
                             onCopyMarkdown={onCopyMarkdown}
                             onPropagate={onPropagate}
-                            colorIndex={depth === 0 ? i + 1 : colorIndex}
+                            colorIndex={depth === 0 ? index + 1 : colorIndex}
                         />
                     ))}
                 </div>

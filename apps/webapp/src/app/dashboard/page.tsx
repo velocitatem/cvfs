@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import CVTree, { versionToMarkdown } from '@/components/cv/CVTree';
 import DiffViewer from '@/components/cv/DiffViewer';
 import InsightsPanel from '@/components/cv/InsightsPanel';
@@ -83,6 +83,96 @@ function statusBadge(status: SubmissionStatus) {
     return <span className={`badge ${cls}`}>{SUBMISSION_STATUS_LABELS[status] ?? status.replace('_', ' ')}</span>;
 }
 
+type PendingEdit = { old_value: string; new_value: string };
+
+function titleCase(input: string) {
+    return input
+        .replace(/[_-]/g, ' ')
+        .trim()
+        .replace(/\b\w/g, char => char.toUpperCase());
+}
+
+function semanticBlockLabel(block: StructuredBlock, sectionName: string) {
+    if (block.block_type === 'heading') {
+        return `[Section] ${block.text}`;
+    }
+    if (block.block_type === 'skills') {
+        return `[Skills] ${block.text.split(',').slice(0, 3).join(', ')}`;
+    }
+    if (block.block_type === 'bullet') {
+        return `[${sectionName}] Key bullet`;
+    }
+    return `[${sectionName}] ${titleCase(block.block_type)}`;
+}
+
+function withPendingEdits(blocks: StructuredBlock[], pendingEdits: Map<string, PendingEdit>) {
+    return blocks.map(block => {
+        const pending = pendingEdits.get(block.path);
+        if (!pending) return block;
+        return { ...block, text: pending.new_value };
+    });
+}
+
+function applyPathOrder(blocks: StructuredBlock[], orderedPaths: string[] | null) {
+    if (!orderedPaths || orderedPaths.length === 0) return blocks;
+    const byPath = new Map(blocks.map(block => [block.path, block]));
+    const ordered = orderedPaths
+        .map(path => byPath.get(path))
+        .filter((block): block is StructuredBlock => Boolean(block));
+    const included = new Set(ordered.map(block => block.path));
+    const rest = blocks.filter(block => !included.has(block.path));
+    return [...ordered, ...rest];
+}
+
+function movePath(paths: string[], sourcePath: string, targetPath: string) {
+    const fromIndex = paths.indexOf(sourcePath);
+    const toIndex = paths.indexOf(targetPath);
+    if (fromIndex === -1 || toIndex === -1 || fromIndex === toIndex) return paths;
+    const next = [...paths];
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
+    return next;
+}
+
+function buildReorderPatches(basePaths: string[], desiredPaths: string[]) {
+    if (!basePaths.length || !desiredPaths.length) return [];
+    const working = [...basePaths];
+    const patches: Array<{ target_path: string; operation: string; metadata: { target_index: number } }> = [];
+    desiredPaths.forEach((path, desiredIndex) => {
+        const currentIndex = working.indexOf(path);
+        if (currentIndex === -1 || currentIndex === desiredIndex) return;
+        working.splice(currentIndex, 1);
+        working.splice(desiredIndex, 0, path);
+        patches.push({
+            target_path: path,
+            operation: 'reorder_section',
+            metadata: { target_index: desiredIndex },
+        });
+    });
+    return patches;
+}
+
+function detectSectionName(blocks: StructuredBlock[], index: number) {
+    for (let i = index; i >= 0; i -= 1) {
+        const candidate = blocks[i];
+        if (candidate?.block_type === 'heading') {
+            return candidate.text;
+        }
+    }
+    return 'Profile';
+}
+
+function keepTheme(theme: 'light' | 'dark') {
+    if (typeof document !== 'undefined') {
+        document.documentElement.dataset.theme = theme;
+    }
+    if (typeof window !== 'undefined') {
+        window.localStorage.setItem('cvfs-theme', theme);
+    }
+}
+
+const EMPTY_BLOCKS: StructuredBlock[] = [];
+
 // ── modals ────────────────────────────────────────────────────────────────────
 
 function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: (doc: Document) => void }) {
@@ -121,7 +211,7 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: (doc: D
                         {file ? file.name : 'Click to select .docx'}
                     </div>
                     <input ref={ref} type="file" accept=".docx" style={{ display: 'none' }} onChange={e => setFile(e.target.files?.[0] ?? null)} />
-                    {error && <div style={{ fontSize: 12, color: '#dc2626' }}>{error}</div>}
+                    {error && <div style={{ fontSize: 12, color: 'var(--danger)' }}>{error}</div>}
                     <div style={{ display: 'flex', gap: 8 }}>
                         <button className="btn btn-ghost" style={{ flex: 1 }} onClick={onClose}>Cancel</button>
                         <button className="btn btn-primary" style={{ flex: 1 }} onClick={submit} disabled={loading}>
@@ -138,7 +228,13 @@ function BranchModal({
     version, initialPatches, onClose, onDone,
 }: {
     version: Version;
-    initialPatches?: Array<{ target_path: string; operation: string; old_value: string; new_value: string }>;
+    initialPatches?: Array<{
+        target_path: string;
+        operation: string;
+        old_value?: string | null;
+        new_value?: string | null;
+        metadata?: Record<string, unknown>;
+    }>;
     onClose: () => void;
     onDone: (v: Version) => void;
 }) {
@@ -175,12 +271,14 @@ function BranchModal({
                             <div className="label" style={{ marginBottom: 6 }}>Staged edits ({patches.length})</div>
                             {patches.map((p, i) => (
                                 <div key={i} style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-muted)', marginBottom: 2 }}>
-                                    ± {p.target_path}
+                                    {p.operation === 'reorder_section'
+                                        ? `↕ ${p.target_path} -> #${(p.metadata?.['target_index'] as number | undefined) ?? '?'} `
+                                        : `± ${p.target_path}`}
                                 </div>
                             ))}
                         </div>
                     )}
-                    {error && <div style={{ fontSize: 12, color: '#dc2626' }}>{error}</div>}
+                    {error && <div style={{ fontSize: 12, color: 'var(--danger)' }}>{error}</div>}
                     <div style={{ display: 'flex', gap: 8 }}>
                         <button className="btn btn-ghost" style={{ flex: 1 }} onClick={onClose}>Cancel</button>
                         <button className="btn btn-primary" style={{ flex: 1 }} onClick={submit} disabled={loading}>
@@ -229,7 +327,7 @@ function SubmissionModal({ version, onClose, onDone }: { version: Version; onClo
                         value={jd} onChange={e => setJd(e.target.value)}
                         style={{ height: 100, resize: 'vertical' }}
                     />
-                    {error && <div style={{ fontSize: 12, color: '#dc2626' }}>{error}</div>}
+                    {error && <div style={{ fontSize: 12, color: 'var(--danger)' }}>{error}</div>}
                     <div style={{ display: 'flex', gap: 8 }}>
                         <button className="btn btn-ghost" style={{ flex: 1 }} onClick={onClose}>Cancel</button>
                         <button className="btn btn-primary" style={{ flex: 1 }} onClick={submit} disabled={loading}>
@@ -268,7 +366,7 @@ function PublishModal({ version, onClose, onDone }: { version: Version; onClose:
                 </p>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <input placeholder="Custom slug (optional)" value={slug} onChange={e => setSlug(e.target.value)} autoFocus />
-                    {error && <div style={{ fontSize: 12, color: '#dc2626' }}>{error}</div>}
+                    {error && <div style={{ fontSize: 12, color: 'var(--danger)' }}>{error}</div>}
                     <div style={{ display: 'flex', gap: 8 }}>
                         <button className="btn btn-ghost" style={{ flex: 1 }} onClick={onClose}>Cancel</button>
                         <button className="btn btn-primary" style={{ flex: 1 }} onClick={submit} disabled={loading}>
@@ -283,19 +381,30 @@ function PublishModal({ version, onClose, onDone }: { version: Version; onClose:
 
 // ── content tab with inline editing ──────────────────────────────────────────
 
-type PendingEdit = { old_value: string; new_value: string };
-
 function ContentTab({
     blocks,
     pendingEdits,
     onEdit,
+    onReorder,
 }: {
     blocks: StructuredBlock[];
     pendingEdits: Map<string, PendingEdit>;
     onEdit: (path: string, oldVal: string, newVal: string) => void;
+    onReorder: (sourcePath: string, targetPath: string) => void;
 }) {
     const [editing, setEditing] = useState<string | null>(null);
     const [draft, setDraft] = useState('');
+    const [draggingPath, setDraggingPath] = useState<string | null>(null);
+    const [dragOverPath, setDragOverPath] = useState<string | null>(null);
+
+    const rows = useMemo(() => blocks.map((block, index) => {
+        const sectionName = detectSectionName(blocks, index);
+        return {
+            block,
+            sectionName,
+            label: semanticBlockLabel(block, sectionName),
+        };
+    }), [blocks]);
 
     const startEdit = (b: StructuredBlock) => {
         setEditing(b.path);
@@ -317,22 +426,52 @@ function ContentTab({
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-            {blocks.map((b) => {
+            {rows.map(({ block: b, label }) => {
                 const pending = pendingEdits.get(b.path);
                 const isEditing = editing === b.path;
                 return (
-                    <div key={b.path} style={{
-                        borderBottom: '1px solid var(--border)',
-                        padding: '6px 0',
-                        background: pending ? '#fffbeb' : 'transparent',
-                    }}>
+                    <div
+                        key={b.path}
+                        className={`content-row${pending ? ' row-pending' : ''}${dragOverPath === b.path ? ' row-drop-target' : ''}`}
+                        onDragOver={event => {
+                            event.preventDefault();
+                            if (draggingPath && draggingPath !== b.path) {
+                                setDragOverPath(b.path);
+                            }
+                        }}
+                        onDrop={event => {
+                            event.preventDefault();
+                            const sourcePath = event.dataTransfer.getData('text/plain');
+                            if (sourcePath && sourcePath !== b.path) {
+                                onReorder(sourcePath, b.path);
+                            }
+                            setDragOverPath(null);
+                            setDraggingPath(null);
+                        }}
+                    >
                         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-                            <span style={{
-                                fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-faint)',
-                                flexShrink: 0, width: 100, paddingTop: 3,
-                            }}>
-                                {b.path}
-                            </span>
+                            <button
+                                type="button"
+                                className="drag-handle"
+                                draggable
+                                onDragStart={event => {
+                                    event.dataTransfer.effectAllowed = 'move';
+                                    event.dataTransfer.setData('text/plain', b.path);
+                                    setDraggingPath(b.path);
+                                }}
+                                onDragEnd={() => {
+                                    setDraggingPath(null);
+                                    setDragOverPath(null);
+                                }}
+                                title="Drag to reorder"
+                                aria-label={`Reorder ${label}`}
+                            >
+                                ⋮⋮
+                            </button>
+                            <div style={{ width: 180, flexShrink: 0, paddingTop: 1 }}>
+                                <div className="content-tag">{label}</div>
+                                <div className="content-path">{b.path}</div>
+                            </div>
                             <div style={{ flex: 1, minWidth: 0 }}>
                                 {isEditing ? (
                                     <>
@@ -355,7 +494,7 @@ function ContentTab({
                                 ) : (
                                     <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
                                         <span style={{
-                                            fontSize: 13, color: pending ? '#92400e' : 'var(--text)',
+                                            fontSize: 13, color: pending ? 'var(--warn)' : 'var(--text)',
                                             lineHeight: 1.5, flex: 1,
                                         }}>
                                             {pending ? pending.new_value : b.text}
@@ -372,6 +511,71 @@ function ContentTab({
                             </div>
                         </div>
                     </div>
+                );
+            })}
+        </div>
+    );
+}
+
+function LivePreview({ blocks }: { blocks: StructuredBlock[] }) {
+    if (!blocks.length) {
+        return <div className="preview-empty">No blocks to preview yet.</div>;
+    }
+
+    let headingCount = 0;
+
+    return (
+        <div className="preview-paper">
+            {blocks.map(block => {
+                if (block.block_type === 'heading') {
+                    headingCount += 1;
+                    if (headingCount === 1) {
+                        return (
+                            <h1 key={block.path} style={{ fontSize: 28, fontWeight: 700, marginBottom: 8, letterSpacing: '-0.02em' }}>
+                                {block.text}
+                            </h1>
+                        );
+                    }
+                    return (
+                        <h2 key={block.path} style={{ fontSize: 12, textTransform: 'uppercase', letterSpacing: '0.12em', marginTop: 18, marginBottom: 8, color: '#4b5563' }}>
+                            {block.text}
+                        </h2>
+                    );
+                }
+
+                if (block.block_type === 'bullet') {
+                    return (
+                        <p key={block.path} style={{ fontSize: 13, lineHeight: 1.55, marginBottom: 7, paddingLeft: 12, position: 'relative' }}>
+                            <span style={{ position: 'absolute', left: 0, color: '#2563eb' }}>•</span>
+                            {block.text}
+                        </p>
+                    );
+                }
+
+                if (block.block_type === 'skills') {
+                    const skillParts = block.text.split(',').map(skill => skill.trim()).filter(Boolean);
+                    return (
+                        <div key={block.path} style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                            {skillParts.map(skill => (
+                                <span key={`${block.path}-${skill}`} style={{
+                                    border: '1px solid #d1d5db',
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    padding: '3px 8px',
+                                    background: '#f8fafc',
+                                    color: '#1f2937',
+                                }}>
+                                    {skill}
+                                </span>
+                            ))}
+                        </div>
+                    );
+                }
+
+                return (
+                    <p key={block.path} style={{ fontSize: 13, lineHeight: 1.6, marginBottom: 8 }}>
+                        {block.text}
+                    </p>
                 );
             })}
         </div>
@@ -447,15 +651,15 @@ function SubmissionsTab({
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, marginBottom: 12 }}>
-                <div style={{ border: '1px solid var(--border)', borderRadius: 6, padding: '8px 10px', background: '#fff' }}>
+                <div className="status-card">
                     <div className="label" style={{ marginBottom: 4 }}>Submitted</div>
                     <div style={{ fontSize: 18, fontWeight: 600 }}>{submittedCount}</div>
                 </div>
-                <div style={{ border: '1px solid var(--border)', borderRadius: 6, padding: '8px 10px', background: '#fff' }}>
+                <div className="status-card">
                     <div className="label" style={{ marginBottom: 4 }}>Passed screening</div>
                     <div style={{ fontSize: 18, fontWeight: 600 }}>{passedScreeningCount}</div>
                 </div>
-                <div style={{ border: '1px solid var(--border)', borderRadius: 6, padding: '8px 10px', background: '#fff' }}>
+                <div className="status-card">
                     <div className="label" style={{ marginBottom: 4 }}>Success rate</div>
                     <div style={{ fontSize: 18, fontWeight: 600 }}>{successRate}%</div>
                 </div>
@@ -541,7 +745,7 @@ function SubmissionsTab({
                                             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                                                 {sugs.map(sug => (
                                                     <div key={sug.id} style={{
-                                                        borderLeft: `3px solid ${sug.accepted === true ? '#22c55e' : sug.accepted === false ? '#ef4444' : 'var(--border-strong)'}`,
+                                                        borderLeft: `3px solid ${sug.accepted === true ? 'var(--ok)' : sug.accepted === false ? 'var(--danger)' : 'var(--border-strong)'}`,
                                                         paddingLeft: 10,
                                                     }}>
                                                         <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 3 }}>
@@ -567,14 +771,14 @@ function SubmissionsTab({
                                                         <div style={{ display: 'flex', gap: 6 }}>
                                                             <button
                                                                 className="btn btn-ghost"
-                                                                style={{ fontSize: 11, padding: '2px 8px', color: sug.accepted === true ? '#166534' : 'var(--text-muted)', borderColor: sug.accepted === true ? '#86efac' : 'var(--border)' }}
+                                                                style={{ fontSize: 11, padding: '2px 8px', color: sug.accepted === true ? 'var(--ok)' : 'var(--text-muted)', borderColor: sug.accepted === true ? 'var(--ok)' : 'var(--border)' }}
                                                                 onClick={() => toggleSuggestion(s, sug, true)}
                                                             >
                                                                 Accept
                                                             </button>
                                                             <button
                                                                 className="btn btn-ghost"
-                                                                style={{ fontSize: 11, padding: '2px 8px', color: sug.accepted === false ? '#991b1b' : 'var(--text-muted)', borderColor: sug.accepted === false ? '#fca5a5' : 'var(--border)' }}
+                                                                style={{ fontSize: 11, padding: '2px 8px', color: sug.accepted === false ? 'var(--danger)' : 'var(--text-muted)', borderColor: sug.accepted === false ? 'var(--danger)' : 'var(--border)' }}
                                                                 onClick={() => toggleSuggestion(s, sug, false)}
                                                             >
                                                                 Reject
@@ -614,6 +818,7 @@ export default function Dashboard() {
     const [allSubmissions, setAllSubmissions] = useState<Submission[]>([]);
     const [subsLoading, setSubsLoading] = useState(false);
     const [pendingEdits, setPendingEdits] = useState<Map<string, { old_value: string; new_value: string }>>(new Map());
+    const [draftOrder, setDraftOrder] = useState<string[] | null>(null);
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [docHovered, setDocHovered] = useState<string | null>(null);
     const [applyLoading, setApplyLoading] = useState(false);
@@ -624,6 +829,17 @@ export default function Dashboard() {
     const [propagateLoading, setPropagateLoading] = useState(false);
     const [propagateError, setPropagateError] = useState('');
     const uploadBranchRef = useRef<HTMLInputElement>(null);
+    const [theme, setTheme] = useState<'light' | 'dark'>('light');
+
+    useEffect(() => {
+        const stored = typeof window !== 'undefined' ? window.localStorage.getItem('cvfs-theme') : null;
+        const prefersDark = typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        const nextTheme: 'light' | 'dark' = stored === 'dark' || stored === 'light'
+            ? stored
+            : (prefersDark ? 'dark' : 'light');
+        setTheme(nextTheme);
+        keepTheme(nextTheme);
+    }, []);
 
     useEffect(() => {
         if (IS_DEMO) {
@@ -651,6 +867,7 @@ export default function Dashboard() {
 
     useEffect(() => {
         setPendingEdits(new Map());
+        setDraftOrder(null);
         setApplyError('');
         setApplyLoading(false);
         setPublishedAnalytics({});
@@ -669,6 +886,7 @@ export default function Dashboard() {
 
     const selectedDoc = docs.find(d => d.id === selectedDocId) ?? null;
     const selectedVersion = selectedDoc?.versions.find(v => v.id === selectedVersionId) ?? null;
+    const parentVersion = selectedDoc?.versions.find(v => v.id === selectedVersion?.parent_version_id) ?? null;
     const selectedDocVersionIds = new Set((selectedDoc?.versions ?? []).map(v => v.id));
     const selectedDocSubmissions = allSubmissions.filter(s => selectedDocVersionIds.has(s.version_id));
     const selectedDocSubmittedCount = selectedDocSubmissions.filter(s => isSubmittedStatus(s.status)).length;
@@ -679,6 +897,20 @@ export default function Dashboard() {
     const publishedAssets = selectedVersion?.public_assets ?? [];
     const sortedPublishedAssets = [...publishedAssets].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
     const publicBaseUrl = (process.env.NEXT_PUBLIC_BASE_URL ?? '').replace(/\/$/, '');
+
+    const baseBlocks = selectedVersion?.structured_blocks ?? EMPTY_BLOCKS;
+    const orderedBlocks = useMemo(
+        () => applyPathOrder(baseBlocks, draftOrder),
+        [baseBlocks, draftOrder],
+    );
+    const previewBlocks = useMemo(
+        () => withPendingEdits(orderedBlocks, pendingEdits),
+        [orderedBlocks, pendingEdits],
+    );
+    const reorderPatches = useMemo(
+        () => buildReorderPatches(baseBlocks.map(block => block.path), orderedBlocks.map(block => block.path)),
+        [baseBlocks, orderedBlocks],
+    );
 
     const resolveAssetUrl = (asset: PublicAsset): string => {
         if (asset.url) return asset.url;
@@ -724,6 +956,7 @@ export default function Dashboard() {
         const doc = fresh.find(d => d.id === selectedDocId);
         if (doc?.versions.find(x => x.id === v.id)) setSelectedVersionId(v.id);
         setPendingEdits(new Map());
+        setDraftOrder(null);
         setModal(null);
     };
 
@@ -740,10 +973,27 @@ export default function Dashboard() {
     };
 
     const stageEdit = (path: string, old_value: string, new_value: string) => {
-        setPendingEdits(prev => new Map(prev).set(path, { old_value, new_value }));
+        setPendingEdits(prev => {
+            const next = new Map(prev);
+            if (new_value === old_value) {
+                next.delete(path);
+            } else {
+                next.set(path, { old_value, new_value });
+            }
+            return next;
+        });
     };
 
-    const discardEdits = () => setPendingEdits(new Map());
+    const stageReorder = (sourcePath: string, targetPath: string) => {
+        const baselinePaths = (draftOrder ?? baseBlocks.map(block => block.path));
+        const nextPaths = movePath(baselinePaths, sourcePath, targetPath);
+        setDraftOrder(nextPaths);
+    };
+
+    const discardEdits = () => {
+        setPendingEdits(new Map());
+        setDraftOrder(null);
+    };
 
     const handleUploadToBranch = async (file: File) => {
         if (!selectedDocId || !selectedVersionId) return;
@@ -787,6 +1037,7 @@ export default function Dashboard() {
             await appendPatches(selectedVersionId, stagedPatches as Record<string, unknown>[]);
             await refreshDocs();
             setPendingEdits(new Map());
+            setDraftOrder(null);
         } catch (e: unknown) {
             setApplyError(e instanceof Error ? e.message : 'Failed to apply edits');
         } finally {
@@ -861,14 +1112,24 @@ export default function Dashboard() {
         setSidebarOpen(false);
     };
 
-    const pendingCount = pendingEdits.size;
-    const stagedPatches = [...pendingEdits.entries()].map(([path, { old_value, new_value }]) => ({
-        target_path: path, operation: 'replace_text', old_value, new_value,
+    const editPatches = [...pendingEdits.entries()].map(([path, { old_value, new_value }]) => ({
+        target_path: path,
+        operation: 'replace_text',
+        old_value,
+        new_value,
     }));
+    const stagedPatches = [...editPatches, ...reorderPatches];
+    const pendingCount = stagedPatches.length;
 
     const logout = async () => {
         await fetch('/api/auth/logout', { method: 'POST' });
         window.location.href = '/login';
+    };
+
+    const toggleTheme = () => {
+        const nextTheme = theme === 'dark' ? 'light' : 'dark';
+        setTheme(nextTheme);
+        keepTheme(nextTheme);
     };
 
     return (
@@ -889,8 +1150,11 @@ export default function Dashboard() {
                     </Link>
                 </div>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <button className="btn btn-ghost theme-toggle" onClick={toggleTheme} title="Toggle theme" aria-label="Toggle theme">
+                        {theme === 'dark' ? '☀' : '☾'}
+                    </button>
                     {IS_DEMO && (
-                        <span style={{ fontSize: 11, padding: '2px 10px', background: '#7c3aed', color: '#fff', borderRadius: 9999, fontWeight: 600, letterSpacing: '0.04em' }}>
+                        <span style={{ fontSize: 11, padding: '2px 10px', background: 'var(--selected-border)', color: '#fff', borderRadius: 9999, fontWeight: 600, letterSpacing: '0.04em' }}>
                             DEMO
                         </span>
                     )}
@@ -919,7 +1183,7 @@ export default function Dashboard() {
                 {/* left panel */}
                 <div className={`sidebar${sidebarOpen ? ' sidebar-open' : ''}`}>
                     {loading && <div style={{ padding: 16, fontSize: 13, color: 'var(--text-faint)' }}>Loading…</div>}
-                    {error && <div style={{ padding: 16, fontSize: 13, color: '#dc2626' }}>{error}</div>}
+                    {error && <div style={{ padding: 16, fontSize: 13, color: 'var(--danger)' }}>{error}</div>}
 
                     {!loading && !error && docs.length === 0 && (
                         <div style={{ padding: 16 }}>
@@ -965,7 +1229,7 @@ export default function Dashboard() {
                                                 aria-label="Delete CV"
                                                 style={{
                                                     background: 'none', border: 'none', cursor: 'pointer',
-                                                    color: '#dc2626', fontSize: 14, lineHeight: 1, padding: '2px 2px',
+                                                    color: 'var(--danger)', fontSize: 14, lineHeight: 1, padding: '2px 2px',
                                                     flexShrink: 0,
                                                 }}
                                             >
@@ -1000,7 +1264,7 @@ export default function Dashboard() {
                     {!selectedVersion && !loading && (
                         <div style={{ padding: '16px 20px', overflow: 'auto' }}>
                             {selectedDoc ? (
-                                <div style={{ border: '1px solid var(--border)', borderRadius: 8, background: '#fff', padding: 12 }}>
+                                <div style={{ border: '1px solid var(--border)', borderRadius: 8, background: 'var(--panel)', padding: 12 }}>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                                         <div style={{ minWidth: 0 }}>
                                             <div className="label" style={{ marginBottom: 3 }}>Dashboard overview</div>
@@ -1074,7 +1338,7 @@ export default function Dashboard() {
                                                 <span>
                                                     branched from{' '}
                                                     <span style={{ fontFamily: 'var(--font-mono)' }}>
-                                                        {selectedDoc?.versions.find(v => v.id === selectedVersion.parent_version_id)?.branch_name ?? '…'}
+                                                        {parentVersion?.branch_name ?? '…'}
                                                     </span>
                                                 </span>
                                             ) : (
@@ -1140,41 +1404,40 @@ export default function Dashboard() {
                                 </div>
 
                                 {sortedPublishedAssets.length > 0 && (
-                                    <div style={{
-                                        padding: '10px 12px', background: '#f0fdf4', border: '1px solid #bbf7d0',
-                                        borderRadius: 5, marginBottom: 12, fontSize: 13, display: 'flex', flexDirection: 'column', gap: 10,
-                                    }}>
-                                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                                            <span style={{ color: '#166534', fontWeight: 500 }}>Published variants ({sortedPublishedAssets.length})</span>
-                                            {recentlyPublishedSlug && (
-                                                <span style={{ fontSize: 11, color: '#14532d', background: '#dcfce7', padding: '1px 8px', borderRadius: 9999 }}>
-                                                    Latest: {recentlyPublishedSlug}
-                                                </span>
-                                            )}
-                                        </div>
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                    <details className="published-menu">
+                                        <summary>
+                                            <span style={{ color: 'var(--ok)', fontWeight: 600, fontSize: 12 }}>
+                                                Published variants ({sortedPublishedAssets.length})
+                                            </span>
+                                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                                                {recentlyPublishedSlug ? `Latest: ${recentlyPublishedSlug}` : 'Expand'}
+                                            </span>
+                                        </summary>
+                                        <div className="published-list">
                                             {sortedPublishedAssets.map(asset => {
                                                 const stats = publishedAnalytics[asset.slug];
                                                 return (
-                                                    <div key={asset.id} style={{ border: '1px solid #bbf7d0', borderRadius: 6, padding: '8px 10px', background: '#fff' }}>
+                                                    <div key={asset.id} className="published-item">
                                                         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                                                            <span style={{ fontFamily: 'var(--font-mono)', color: '#166534', fontSize: 12 }}>{asset.slug}</span>
-                                                            <span style={{ fontSize: 11, color: '#166534' }}>{fmt(asset.created_at)}</span>
+                                                            <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--ok)', fontSize: 12 }}>{asset.slug}</span>
+                                                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{fmt(asset.created_at)}</span>
                                                             {recentlyPublishedSlug === asset.slug && (
-                                                                <span style={{ fontSize: 10, color: '#14532d', background: '#dcfce7', padding: '1px 6px', borderRadius: 9999 }}>New</span>
+                                                                <span style={{ fontSize: 10, color: 'var(--ok)', background: 'var(--ok-soft)', padding: '1px 6px', borderRadius: 9999 }}>
+                                                                    New
+                                                                </span>
                                                             )}
                                                         </div>
                                                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
-                                                            <a href={resolveAssetUrl(asset)} target="_blank" rel="noreferrer" style={{ color: '#166534', fontSize: 12, textDecoration: 'underline' }}>
+                                                            <a href={resolveAssetUrl(asset)} target="_blank" rel="noreferrer" style={{ color: 'var(--ok)', fontSize: 12, textDecoration: 'underline' }}>
                                                                 Share link
                                                             </a>
-                                                            <span style={{ color: '#bbf7d0' }}>|</span>
-                                                            <a href={getPublicPdfUrl(asset.slug)} target="_blank" rel="noreferrer" style={{ color: '#166534', fontSize: 12, textDecoration: 'underline' }}>
+                                                            <span style={{ color: 'var(--text-faint)' }}>|</span>
+                                                            <a href={getPublicPdfUrl(asset.slug)} target="_blank" rel="noreferrer" style={{ color: 'var(--ok)', fontSize: 12, textDecoration: 'underline' }}>
                                                                 View PDF
                                                             </a>
                                                         </div>
                                                         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 6 }}>
-                                                            <span style={{ fontSize: 11, color: '#166534' }}>
+                                                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                                                                 {stats
                                                                     ? (
                                                                         <>
@@ -1198,21 +1461,19 @@ export default function Dashboard() {
                                                 );
                                             })}
                                         </div>
-                                    </div>
+                                    </details>
                                 )}
 
                                 {/* staged edits bar */}
                                 {pendingCount > 0 && (
-                                    <div style={{
-                                        padding: '8px 12px', background: '#fffbeb', border: '1px solid #fde68a',
-                                        borderRadius: 5, marginBottom: 12, fontSize: 13, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap',
-                                    }}>
-                                        <span style={{ color: '#92400e', flex: 1 }}>
-                                            {pendingCount} staged edit{pendingCount !== 1 ? 's' : ''}
+                                    <div className="warning-strip">
+                                        <span className="text">
+                                            {pendingCount} staged change{pendingCount !== 1 ? 's' : ''}
+                                            {reorderPatches.length > 0 && ` (${reorderPatches.length} reorder${reorderPatches.length !== 1 ? 's' : ''})`}
                                         </span>
                                         <button
-                                            className="btn btn-primary"
-                                            style={{ fontSize: 12, padding: '3px 10px', background: '#92400e', borderColor: '#92400e' }}
+                                            className="btn warning-cta"
+                                            style={{ fontSize: 12, padding: '3px 10px' }}
                                             onClick={applyStagedEdits}
                                             disabled={applyLoading}
                                         >
@@ -1221,11 +1482,16 @@ export default function Dashboard() {
                                         <button className="btn btn-ghost" style={{ fontSize: 12, padding: '3px 8px' }} onClick={() => setModal('branch')}>
                                             Save as new branch
                                         </button>
+                                        {reorderPatches.length > 0 && (
+                                            <button className="btn btn-ghost" style={{ fontSize: 12, padding: '3px 8px' }} onClick={() => setDraftOrder(null)}>
+                                                Reset order
+                                            </button>
+                                        )}
                                         <button className="btn btn-ghost" style={{ fontSize: 12, padding: '3px 8px' }} onClick={discardEdits}>
                                             Discard
                                         </button>
                                         {applyError && (
-                                            <span style={{ color: '#b91c1c', fontSize: 12, flexBasis: '100%' }}>
+                                            <span style={{ color: 'var(--danger)', fontSize: 12, flexBasis: '100%' }}>
                                                 {applyError}
                                             </span>
                                         )}
@@ -1268,7 +1534,7 @@ export default function Dashboard() {
                                                 marginBottom: -1, transition: 'color 0.1s', whiteSpace: 'nowrap',
                                             }}
                                         >
-                                            {t === 'patches' ? `Patches (${selectedVersion.patches.length})` : t.charAt(0).toUpperCase() + t.slice(1)}
+                                            {t === 'patches' ? `Changes (${selectedVersion.patches.length})` : t.charAt(0).toUpperCase() + t.slice(1)}
                                         </button>
                                     ))}
                                 </div>
@@ -1277,11 +1543,27 @@ export default function Dashboard() {
                             {/* tab content */}
                             <div style={{ padding: activeTab === 'preview' ? 0 : '16px 20px', flex: 1, overflow: activeTab === 'preview' ? 'hidden' : 'auto' }}>
                                 {activeTab === 'content' && (
-                                    <ContentTab
-                                        blocks={selectedVersion.structured_blocks ?? []}
-                                        pendingEdits={pendingEdits}
-                                        onEdit={stageEdit}
-                                    />
+                                    <div className="editor-preview-layout">
+                                        <div className="editor-pane">
+                                            <ContentTab
+                                                blocks={orderedBlocks}
+                                                pendingEdits={pendingEdits}
+                                                onEdit={stageEdit}
+                                                onReorder={stageReorder}
+                                            />
+                                        </div>
+                                        <div className="preview-pane">
+                                            <div className="preview-header">
+                                                <div>
+                                                    <div className="label">Live Preview</div>
+                                                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                                                        Updates instantly as you edit and reorder blocks.
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <LivePreview blocks={previewBlocks} />
+                                        </div>
+                                    </div>
                                 )}
                                 {activeTab === 'patches' && (() => {
                                     const inherited = selectedDoc ? computeInheritedPatches(selectedDoc.versions, selectedVersion.id) : [];
@@ -1289,6 +1571,8 @@ export default function Dashboard() {
                                     return (
                                         <DiffViewer
                                             patches={selectedVersion.patches}
+                                            parentBlocks={parentVersion?.structured_blocks ?? []}
+                                            currentBlocks={previewBlocks}
                                             inheritedPatches={inherited}
                                             ancestorLabel={parentBranch}
                                         />
