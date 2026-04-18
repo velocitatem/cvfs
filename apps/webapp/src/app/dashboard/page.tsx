@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import CVTree, { versionToMarkdown } from '@/components/cv/CVTree';
+import BranchTopology from '@/components/cv/BranchTopology';
 import DiffViewer from '@/components/cv/DiffViewer';
 import InsightsPanel from '@/components/cv/InsightsPanel';
 import PDFPreview from '@/components/cv/PDFPreview';
@@ -517,71 +518,6 @@ function ContentTab({
     );
 }
 
-function LivePreview({ blocks }: { blocks: StructuredBlock[] }) {
-    if (!blocks.length) {
-        return <div className="preview-empty">No blocks to preview yet.</div>;
-    }
-
-    let headingCount = 0;
-
-    return (
-        <div className="preview-paper">
-            {blocks.map(block => {
-                if (block.block_type === 'heading') {
-                    headingCount += 1;
-                    if (headingCount === 1) {
-                        return (
-                            <h1 key={block.path} style={{ fontSize: 28, fontWeight: 700, marginBottom: 8, letterSpacing: '-0.02em' }}>
-                                {block.text}
-                            </h1>
-                        );
-                    }
-                    return (
-                        <h2 key={block.path} style={{ fontSize: 12, textTransform: 'uppercase', letterSpacing: '0.12em', marginTop: 18, marginBottom: 8, color: '#4b5563' }}>
-                            {block.text}
-                        </h2>
-                    );
-                }
-
-                if (block.block_type === 'bullet') {
-                    return (
-                        <p key={block.path} style={{ fontSize: 13, lineHeight: 1.55, marginBottom: 7, paddingLeft: 12, position: 'relative' }}>
-                            <span style={{ position: 'absolute', left: 0, color: '#2563eb' }}>•</span>
-                            {block.text}
-                        </p>
-                    );
-                }
-
-                if (block.block_type === 'skills') {
-                    const skillParts = block.text.split(',').map(skill => skill.trim()).filter(Boolean);
-                    return (
-                        <div key={block.path} style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                            {skillParts.map(skill => (
-                                <span key={`${block.path}-${skill}`} style={{
-                                    border: '1px solid #d1d5db',
-                                    borderRadius: 999,
-                                    fontSize: 11,
-                                    padding: '3px 8px',
-                                    background: '#f8fafc',
-                                    color: '#1f2937',
-                                }}>
-                                    {skill}
-                                </span>
-                            ))}
-                        </div>
-                    );
-                }
-
-                return (
-                    <p key={block.path} style={{ fontSize: 13, lineHeight: 1.6, marginBottom: 8 }}>
-                        {block.text}
-                    </p>
-                );
-            })}
-        </div>
-    );
-}
-
 // ── submissions tab ───────────────────────────────────────────────────────────
 
 function SubmissionsTab({
@@ -819,8 +755,6 @@ export default function Dashboard() {
     const [subsLoading, setSubsLoading] = useState(false);
     const [pendingEdits, setPendingEdits] = useState<Map<string, { old_value: string; new_value: string }>>(new Map());
     const [draftOrder, setDraftOrder] = useState<string[] | null>(null);
-    const [sidebarOpen, setSidebarOpen] = useState(false);
-    const [docHovered, setDocHovered] = useState<string | null>(null);
     const [applyLoading, setApplyLoading] = useState(false);
     const [applyError, setApplyError] = useState('');
     const [insights, setInsights] = useState<InsightsResult | null>(null);
@@ -948,7 +882,6 @@ export default function Dashboard() {
         setSelectedDocId(doc.id);
         setSelectedVersionId(null);
         setModal(null);
-        setSidebarOpen(false);
     };
 
     const onBranchDone = async (v: Version) => {
@@ -1105,11 +1038,20 @@ export default function Dashboard() {
             setPropagateLoading(false);
         }
     };
-
     const selectVersion = (id: string) => {
         setSelectedVersionId(id);
         setActiveTab('content');
-        setSidebarOpen(false);
+    };
+
+    const openBranchModal = () => {
+        if (IS_DEMO || !selectedDoc) return;
+        const baseVersionId = selectedVersionId
+            ?? selectedDoc.root_version_id
+            ?? selectedDoc.versions[0]?.id
+            ?? null;
+        if (!baseVersionId) return;
+        setSelectedVersionId(baseVersionId);
+        setModal('branch');
     };
 
     const editPatches = [...pendingEdits.entries()].map(([path, { old_value, new_value }]) => ({
@@ -1136,18 +1078,31 @@ export default function Dashboard() {
         <div className="dashboard-root">
             {/* top bar */}
             <div className="topbar">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <button
-                        className="btn btn-ghost sidebar-toggle"
-                        style={{ padding: '4px 8px', fontSize: 16 }}
-                        onClick={() => setSidebarOpen(o => !o)}
-                        aria-label="Toggle menu"
-                    >
-                        ☰
-                    </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                     <Link href="/" style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', textDecoration: 'none' }}>
                         cvfs
                     </Link>
+                    {docs.length > 0 && (
+                        <select
+                            className="doc-switcher"
+                            value={selectedDocId ?? ''}
+                            onChange={event => {
+                                const nextDocId = event.target.value || null;
+                                setSelectedDocId(nextDocId);
+                                setSelectedVersionId(null);
+                                setActiveTab('content');
+                            }}
+                            aria-label="Select CV document"
+                        >
+                            {!selectedDocId && <option value="">Select document</option>}
+                            {docs.map(doc => (
+                                <option key={doc.id} value={doc.id}>{doc.title}</option>
+                            ))}
+                        </select>
+                    )}
+                    {!loading && !error && docs.length === 0 && (
+                        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>No CV uploaded</span>
+                    )}
                 </div>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                     <button className="btn btn-ghost theme-toggle" onClick={toggleTheme} title="Toggle theme" aria-label="Toggle theme">
@@ -1161,6 +1116,11 @@ export default function Dashboard() {
                     {!IS_DEMO && (
                         <button className="btn btn-primary" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => setModal('upload')}>
                             + Upload CV
+                        </button>
+                    )}
+                    {!IS_DEMO && selectedDoc && (
+                        <button className="btn btn-danger" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => handleDeleteDoc(selectedDoc.id)}>
+                            Delete CV
                         </button>
                     )}
                     {!IS_DEMO && (
@@ -1261,7 +1221,10 @@ export default function Dashboard() {
 
                 {/* main panel */}
                 <div className="main-panel">
-                    {!selectedVersion && !loading && (
+                    {loading && <div style={{ padding: 20, fontSize: 13, color: 'var(--text-faint)' }}>Loading…</div>}
+                    {error && <div style={{ padding: 20, fontSize: 13, color: 'var(--danger)' }}>{error}</div>}
+
+                    {!selectedVersion && !loading && !error && (
                         <div style={{ padding: '16px 20px', overflow: 'auto' }}>
                             {selectedDoc ? (
                                 <div style={{ border: '1px solid var(--border)', borderRadius: 8, background: 'var(--panel)', padding: 12 }}>
@@ -1298,14 +1261,12 @@ export default function Dashboard() {
                                         </div>
                                     </div>
 
-                                    <div style={{ border: '1px solid var(--border)', borderRadius: 6, background: 'var(--surface)', maxHeight: 320, overflow: 'auto' }}>
-                                        <div className="label" style={{ padding: '8px 10px 4px' }}>Full branch tree</div>
-                                        <CVTree
+                                    <div style={{ marginTop: 10 }}>
+                                        <BranchTopology
                                             versions={selectedDoc.versions}
                                             selectedVersionId={selectedVersionId}
                                             onSelect={selectVersion}
-                                            onCopyMarkdown={handleCopyBranchMarkdown}
-                                            onPropagate={handlePropagate}
+                                            onCreateBranch={!IS_DEMO ? openBranchModal : undefined}
                                         />
                                     </div>
 
@@ -1324,179 +1285,208 @@ export default function Dashboard() {
                         </div>
                     )}
 
-                    {selectedVersion && (
-                        <>
-                            {/* version header */}
-                            <div style={{ padding: '16px 20px 0', flexShrink: 0 }}>
-                                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12, gap: 12 }}>
-                                    <div style={{ minWidth: 0 }}>
-                                        <h2 style={{ fontSize: 17, fontWeight: 600, marginBottom: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                            {selectedVersion.version_label || selectedVersion.branch_name}
-                                        </h2>
-                                        <div style={{ display: 'flex', gap: 14, fontSize: 12, color: 'var(--text-muted)', flexWrap: 'wrap' }}>
-                                            {selectedVersion.parent_version_id ? (
-                                                <span>
-                                                    branched from{' '}
-                                                    <span style={{ fontFamily: 'var(--font-mono)' }}>
-                                                        {parentVersion?.branch_name ?? '…'}
-                                                    </span>
-                                                </span>
-                                            ) : (
-                                                <span className="badge badge-draft" style={{ fontFamily: 'var(--font-mono)' }}>root</span>
-                                            )}
-                                            <span>{fmt(selectedVersion.created_at)}</span>
-                                            {selectedVersion.patches.length > 0 && (
-                                                <span>{selectedVersion.patches.length} patch{selectedVersion.patches.length !== 1 ? 'es' : ''}</span>
-                                            )}
-                                        </div>
-                                    </div>
+                    {selectedVersion && selectedDoc && !loading && !error && (
+                        <div className="branch-workspace">
+                            <aside className="branch-workspace-left">
+                                <BranchTopology
+                                    versions={selectedDoc.versions}
+                                    selectedVersionId={selectedVersionId}
+                                    onSelect={selectVersion}
+                                    onCreateBranch={!IS_DEMO ? openBranchModal : undefined}
+                                />
+                            </aside>
 
-                                    {/* action buttons */}
-                                    <div className="action-buttons">
-                                        {!IS_DEMO && <button className="btn btn-ghost" onClick={() => setModal('branch')}>Branch</button>}
-                                        {!IS_DEMO && <button className="btn btn-ghost" onClick={() => { setModal('submission'); }}>Submit</button>}
-                                        {!IS_DEMO && <button className="btn btn-ghost" onClick={() => setModal('publish')}>Publish</button>}
-                                        {!IS_DEMO && selectedVersion.patches.length > 0 && selectedDoc && getDescendants(selectedDoc.versions, selectedVersion.id).length > 0 && (
-                                            <button
-                                                className="btn btn-ghost"
-                                                style={{ color: '#7c3aed', borderColor: '#c4b5fd' }}
-                                                onClick={() => handlePropagate(selectedVersion.id)}
-                                                disabled={propagateLoading}
-                                                title="Apply this version's patches to all descendant branches"
-                                            >
-                                                {propagateLoading ? 'Propagating…' : 'Propagate ↓'}
-                                            </button>
-                                        )}
-                                        {IS_DEMO && (
-                                            <a href="/demo-cv.docx" download="alex-rivera-cv.docx" className="btn btn-ghost">
-                                                ↓ DOCX
-                                            </a>
-                                        )}
-                                        {!IS_DEMO && selectedVersion.artifact_docx_key && selectedDoc && (
-                                            <a href={downloadVersionUrl(selectedDoc.id, selectedVersion.id)} download className="btn btn-ghost">
-                                                ↓ DOCX
-                                            </a>
-                                        )}
-                                        {!IS_DEMO && (
-                                            <>
+                            <div className="branch-workspace-main">
+                                {/* version header */}
+                                <div style={{ padding: '16px 20px 0', flexShrink: 0 }}>
+                                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12, gap: 12 }}>
+                                        <div style={{ minWidth: 0 }}>
+                                            <h2 style={{ fontSize: 17, fontWeight: 600, marginBottom: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                {selectedVersion.version_label || selectedVersion.branch_name}
+                                            </h2>
+                                            <div style={{ display: 'flex', gap: 14, fontSize: 12, color: 'var(--text-muted)', flexWrap: 'wrap' }}>
+                                                {selectedVersion.parent_version_id ? (
+                                                    <span>
+                                                        branched from{' '}
+                                                        <span style={{ fontFamily: 'var(--font-mono)' }}>
+                                                            {parentVersion?.branch_name ?? '…'}
+                                                        </span>
+                                                    </span>
+                                                ) : (
+                                                    <span className="badge badge-draft" style={{ fontFamily: 'var(--font-mono)' }}>root</span>
+                                                )}
+                                                <span>{fmt(selectedVersion.created_at)}</span>
+                                                {selectedVersion.patches.length > 0 && (
+                                                    <span>{selectedVersion.patches.length} patch{selectedVersion.patches.length !== 1 ? 'es' : ''}</span>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {/* action buttons */}
+                                        <div className="action-buttons">
+                                            {!IS_DEMO && <button className="btn btn-ghost" onClick={openBranchModal}>Branch</button>}
+                                            {!IS_DEMO && <button className="btn btn-ghost" onClick={() => { setModal('submission'); }}>Submit</button>}
+                                            {!IS_DEMO && <button className="btn btn-ghost" onClick={() => setModal('publish')}>Publish</button>}
+                                            {!IS_DEMO && selectedVersion.patches.length > 0 && selectedDoc && getDescendants(selectedDoc.versions, selectedVersion.id).length > 0 && (
                                                 <button
                                                     className="btn btn-ghost"
-                                                    onClick={() => uploadBranchRef.current?.click()}
-                                                    disabled={uploadBranchLoading}
-                                                    title="Upload a new DOCX to this branch — diff is computed automatically"
+                                                    style={{ color: '#7c3aed', borderColor: '#c4b5fd' }}
+                                                    onClick={() => handlePropagate(selectedVersion.id)}
+                                                    disabled={propagateLoading}
+                                                    title="Apply this version's patches to all descendant branches"
                                                 >
-                                                    {uploadBranchLoading ? 'Uploading…' : '↑ DOCX'}
+                                                    {propagateLoading ? 'Propagating…' : 'Propagate ↓'}
                                                 </button>
-                                                <input
-                                                    ref={uploadBranchRef}
-                                                    type="file"
-                                                    accept=".docx"
-                                                    style={{ display: 'none' }}
-                                                    onChange={e => {
-                                                        const f = e.target.files?.[0];
-                                                        if (f) handleUploadToBranch(f);
-                                                        e.target.value = '';
-                                                    }}
-                                                />
-                                            </>
-                                        )}
-                                    </div>
-                                </div>
-
-                                {sortedPublishedAssets.length > 0 && (
-                                    <details className="published-menu">
-                                        <summary>
-                                            <span style={{ color: 'var(--ok)', fontWeight: 600, fontSize: 12 }}>
-                                                Published variants ({sortedPublishedAssets.length})
-                                            </span>
-                                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                                                {recentlyPublishedSlug ? `Latest: ${recentlyPublishedSlug}` : 'Expand'}
-                                            </span>
-                                        </summary>
-                                        <div className="published-list">
-                                            {sortedPublishedAssets.map(asset => {
-                                                const stats = publishedAnalytics[asset.slug];
-                                                return (
-                                                    <div key={asset.id} className="published-item">
-                                                        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                                                            <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--ok)', fontSize: 12 }}>{asset.slug}</span>
-                                                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{fmt(asset.created_at)}</span>
-                                                            {recentlyPublishedSlug === asset.slug && (
-                                                                <span style={{ fontSize: 10, color: 'var(--ok)', background: 'var(--ok-soft)', padding: '1px 6px', borderRadius: 9999 }}>
-                                                                    New
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
-                                                            <a href={resolveAssetUrl(asset)} target="_blank" rel="noreferrer" style={{ color: 'var(--ok)', fontSize: 12, textDecoration: 'underline' }}>
-                                                                Share link
-                                                            </a>
-                                                            <span style={{ color: 'var(--text-faint)' }}>|</span>
-                                                            <a href={getPublicPdfUrl(asset.slug)} target="_blank" rel="noreferrer" style={{ color: 'var(--ok)', fontSize: 12, textDecoration: 'underline' }}>
-                                                                View PDF
-                                                            </a>
-                                                        </div>
-                                                        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 6 }}>
-                                                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                                                                {stats
-                                                                    ? (
-                                                                        <>
-                                                                            {stats.view_count} view{stats.view_count !== 1 ? 's' : ''}
-                                                                            {stats.last_viewed_at && (
-                                                                                <> · last {fmt(stats.last_viewed_at)}</>
-                                                                            )}
-                                                                        </>
-                                                                    )
-                                                                    : 'No stats yet'}
-                                                            </span>
-                                                            <button
-                                                                className="btn btn-ghost"
-                                                                style={{ fontSize: 11, padding: '2px 8px' }}
-                                                                onClick={() => loadPublishedAnalytics(asset.slug)}
-                                                            >
-                                                                {stats ? 'Refresh stats' : 'Fetch stats'}
-                                                            </button>
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })}
+                                            )}
+                                            {IS_DEMO && (
+                                                <a href="/demo-cv.docx" download="alex-rivera-cv.docx" className="btn btn-ghost">
+                                                    ↓ DOCX
+                                                </a>
+                                            )}
+                                            {!IS_DEMO && selectedVersion.artifact_docx_key && selectedDoc && (
+                                                <a href={downloadVersionUrl(selectedDoc.id, selectedVersion.id)} download className="btn btn-ghost">
+                                                    ↓ DOCX
+                                                </a>
+                                            )}
+                                            {!IS_DEMO && (
+                                                <>
+                                                    <button
+                                                        className="btn btn-ghost"
+                                                        onClick={() => uploadBranchRef.current?.click()}
+                                                        disabled={uploadBranchLoading}
+                                                        title="Upload a new DOCX to this branch — diff is computed automatically"
+                                                    >
+                                                        {uploadBranchLoading ? 'Uploading…' : '↑ DOCX'}
+                                                    </button>
+                                                    <input
+                                                        ref={uploadBranchRef}
+                                                        type="file"
+                                                        accept=".docx"
+                                                        style={{ display: 'none' }}
+                                                        onChange={e => {
+                                                            const f = e.target.files?.[0];
+                                                            if (f) handleUploadToBranch(f);
+                                                            e.target.value = '';
+                                                        }}
+                                                    />
+                                                </>
+                                            )}
                                         </div>
-                                    </details>
-                                )}
-
-                                {/* staged edits bar */}
-                                {pendingCount > 0 && (
-                                    <div className="warning-strip">
-                                        <span className="text">
-                                            {pendingCount} staged change{pendingCount !== 1 ? 's' : ''}
-                                            {reorderPatches.length > 0 && ` (${reorderPatches.length} reorder${reorderPatches.length !== 1 ? 's' : ''})`}
-                                        </span>
-                                        <button
-                                            className="btn warning-cta"
-                                            style={{ fontSize: 12, padding: '3px 10px' }}
-                                            onClick={applyStagedEdits}
-                                            disabled={applyLoading}
-                                        >
-                                            {applyLoading ? 'Applying…' : 'Apply to branch'}
-                                        </button>
-                                        <button className="btn btn-ghost" style={{ fontSize: 12, padding: '3px 8px' }} onClick={() => setModal('branch')}>
-                                            Save as new branch
-                                        </button>
-                                        {reorderPatches.length > 0 && (
-                                            <button className="btn btn-ghost" style={{ fontSize: 12, padding: '3px 8px' }} onClick={() => setDraftOrder(null)}>
-                                                Reset order
-                                            </button>
-                                        )}
-                                        <button className="btn btn-ghost" style={{ fontSize: 12, padding: '3px 8px' }} onClick={discardEdits}>
-                                            Discard
-                                        </button>
-                                        {applyError && (
-                                            <span style={{ color: 'var(--danger)', fontSize: 12, flexBasis: '100%' }}>
-                                                {applyError}
-                                            </span>
-                                        )}
                                     </div>
-                                )}
+
+                                    {sortedPublishedAssets.length > 0 && (
+                                        <details className="published-menu">
+                                            <summary>
+                                                <span style={{ color: 'var(--ok)', fontWeight: 600, fontSize: 12 }}>
+                                                    Published variants ({sortedPublishedAssets.length})
+                                                </span>
+                                                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                                                    {recentlyPublishedSlug ? `Latest: ${recentlyPublishedSlug}` : 'Expand'}
+                                                </span>
+                                            </summary>
+                                            <div className="published-list">
+                                                {sortedPublishedAssets.map(asset => {
+                                                    const stats = publishedAnalytics[asset.slug];
+                                                    return (
+                                                        <div key={asset.id} className="published-item">
+                                                            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                                                                <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--ok)', fontSize: 12 }}>{asset.slug}</span>
+                                                                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{fmt(asset.created_at)}</span>
+                                                                {recentlyPublishedSlug === asset.slug && (
+                                                                    <span style={{ fontSize: 10, color: 'var(--ok)', background: 'var(--ok-soft)', padding: '1px 6px', borderRadius: 9999 }}>
+                                                                        New
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
+                                                                <a href={resolveAssetUrl(asset)} target="_blank" rel="noreferrer" style={{ color: 'var(--ok)', fontSize: 12, textDecoration: 'underline' }}>
+                                                                    Share link
+                                                                </a>
+                                                                <span style={{ color: 'var(--text-faint)' }}>|</span>
+                                                                <a href={getPublicPdfUrl(asset.slug)} target="_blank" rel="noreferrer" style={{ color: 'var(--ok)', fontSize: 12, textDecoration: 'underline' }}>
+                                                                    View PDF
+                                                                </a>
+                                                            </div>
+                                                            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 6 }}>
+                                                                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                                                                    {stats
+                                                                        ? (
+                                                                            <>
+                                                                                {stats.view_count} view{stats.view_count !== 1 ? 's' : ''}
+                                                                                {stats.last_viewed_at && (
+                                                                                    <> · last {fmt(stats.last_viewed_at)}</>
+                                                                                )}
+                                                                            </>
+                                                                        )
+                                                                        : 'No stats yet'}
+                                                                </span>
+                                                                <button
+                                                                    className="btn btn-ghost"
+                                                                    style={{ fontSize: 11, padding: '2px 8px' }}
+                                                                    onClick={() => loadPublishedAnalytics(asset.slug)}
+                                                                >
+                                                                    {stats ? 'Refresh stats' : 'Fetch stats'}
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </details>
+                                    )}
+
+                                    {/* staged edits bar */}
+                                    {pendingCount > 0 && (
+                                        <div className="warning-strip">
+                                            <span className="text">
+                                                {pendingCount} staged change{pendingCount !== 1 ? 's' : ''}
+                                                {reorderPatches.length > 0 && ` (${reorderPatches.length} reorder${reorderPatches.length !== 1 ? 's' : ''})`}
+                                            </span>
+                                            <button
+                                                className="btn warning-cta"
+                                                style={{ fontSize: 12, padding: '3px 10px' }}
+                                                onClick={applyStagedEdits}
+                                                disabled={applyLoading}
+                                            >
+                                                {applyLoading ? 'Applying…' : 'Apply to branch'}
+                                            </button>
+                                            <button className="btn btn-ghost" style={{ fontSize: 12, padding: '3px 8px' }} onClick={() => setModal('branch')}>
+                                                Save as new branch
+                                            </button>
+                                            {reorderPatches.length > 0 && (
+                                                <button className="btn btn-ghost" style={{ fontSize: 12, padding: '3px 8px' }} onClick={() => setDraftOrder(null)}>
+                                                    Reset order
+                                                </button>
+                                            )}
+                                            <button className="btn btn-ghost" style={{ fontSize: 12, padding: '3px 8px' }} onClick={discardEdits}>
+                                                Discard
+                                            </button>
+                                            {applyError && (
+                                                <span style={{ color: 'var(--danger)', fontSize: 12, flexBasis: '100%' }}>
+                                                    {applyError}
+                                                </span>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {/* tabs */}
+                                    <div style={{ display: 'flex', gap: 0, borderBottom: '1px solid var(--border)', overflowX: 'auto' }}>
+                                        {(['content', 'patches', 'submissions', 'insights'] as Tab[]).map(t => (
+                                            <button
+                                                key={t}
+                                                onClick={() => setActiveTab(t)}
+                                                style={{
+                                                    padding: '6px 14px', fontSize: 13, background: 'none', border: 'none',
+                                                    cursor: 'pointer', color: activeTab === t ? 'var(--text)' : 'var(--text-muted)',
+                                                    borderBottom: activeTab === t ? '2px solid var(--text)' : '2px solid transparent',
+                                                    fontWeight: activeTab === t ? 500 : 400,
+                                                    marginBottom: -1, transition: 'color 0.1s', whiteSpace: 'nowrap',
+                                                }}
+                                            >
+                                                {t === 'patches' ? `Changes (${selectedVersion.patches.length})` : t.charAt(0).toUpperCase() + t.slice(1)}
+                                            </button>
+                                        ))}
+                                    </div>
 
                                 {uploadBranchError && (
                                     <div style={{
@@ -1538,70 +1528,70 @@ export default function Dashboard() {
                                         </button>
                                     ))}
                                 </div>
-                            </div>
 
-                            {/* tab content */}
-                            <div style={{ padding: activeTab === 'preview' ? 0 : '16px 20px', flex: 1, overflow: activeTab === 'preview' ? 'hidden' : 'auto' }}>
-                                {activeTab === 'content' && (
-                                    <div className="editor-preview-layout">
-                                        <div className="editor-pane">
-                                            <ContentTab
-                                                blocks={orderedBlocks}
-                                                pendingEdits={pendingEdits}
-                                                onEdit={stageEdit}
-                                                onReorder={stageReorder}
-                                            />
-                                        </div>
-                                        <div className="preview-pane">
-                                            <div className="preview-header">
-                                                <div>
-                                                    <div className="label">Live Preview</div>
-                                                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                                                        Updates instantly as you edit and reorder blocks.
+                                {/* tab content */}
+                                <div style={{ padding: activeTab === 'preview' ? 0 : '16px 20px', flex: 1, overflow: activeTab === 'preview' ? 'hidden' : 'auto' }}>
+                                    {activeTab === 'content' && (
+                                        <div className="editor-preview-layout">
+                                            <div className="editor-pane">
+                                                <ContentTab
+                                                    blocks={orderedBlocks}
+                                                    pendingEdits={pendingEdits}
+                                                    onEdit={stageEdit}
+                                                    onReorder={stageReorder}
+                                                />
+                                            </div>
+                                            <div className="preview-pane">
+                                                <div className="preview-header">
+                                                    <div>
+                                                        <div className="label">Live Preview</div>
+                                                        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                                                            Updates instantly as you edit and reorder blocks.
+                                                        </div>
                                                     </div>
                                                 </div>
+                                                <LivePreview blocks={previewBlocks} />
                                             </div>
-                                            <LivePreview blocks={previewBlocks} />
                                         </div>
-                                    </div>
-                                )}
-                                {activeTab === 'patches' && (() => {
-                                    const inherited = selectedDoc ? computeInheritedPatches(selectedDoc.versions, selectedVersion.id) : [];
-                                    const parentBranch = selectedDoc?.versions.find(v => v.id === selectedVersion.parent_version_id)?.branch_name;
-                                    return (
-                                        <DiffViewer
-                                            patches={selectedVersion.patches}
-                                            parentBlocks={parentVersion?.structured_blocks ?? []}
-                                            currentBlocks={previewBlocks}
-                                            inheritedPatches={inherited}
-                                            ancestorLabel={parentBranch}
+                                    )}
+                                    {activeTab === 'patches' && (() => {
+                                        const inherited = selectedDoc ? computeInheritedPatches(selectedDoc.versions, selectedVersion.id) : [];
+                                        const parentBranch = selectedDoc?.versions.find(v => v.id === selectedVersion.parent_version_id)?.branch_name;
+                                        return (
+                                            <DiffViewer
+                                                patches={selectedVersion.patches}
+                                                parentBlocks={parentVersion?.structured_blocks ?? []}
+                                                currentBlocks={previewBlocks}
+                                                inheritedPatches={inherited}
+                                                ancestorLabel={parentBranch}
+                                            />
+                                        );
+                                    })()}
+                                    {activeTab === 'submissions' && (
+                                        <SubmissionsTab
+                                            submissions={IS_DEMO
+                                                ? DEMO_SUBMISSIONS.filter(s => {
+                                                    const doc = DEMO_DOCUMENTS.find(d => d.id === selectedDocId);
+                                                    return doc?.versions.some(v => v.id === s.version_id);
+                                                })
+                                                : submissions}
+                                            loading={subsLoading}
+                                            onNewSubmission={() => !IS_DEMO && setModal('submission')}
+                                            onRefresh={() => !IS_DEMO && refreshSubs()}
+                                            onStatusChange={handleSubmissionStatusChange}
                                         />
-                                    );
-                                })()}
-                                {activeTab === 'submissions' && (
-                                    <SubmissionsTab
-                                        submissions={IS_DEMO
-                                            ? DEMO_SUBMISSIONS.filter(s => {
-                                                const doc = DEMO_DOCUMENTS.find(d => d.id === selectedDocId);
-                                                return doc?.versions.some(v => v.id === s.version_id);
-                                            })
-                                            : submissions}
-                                        loading={subsLoading}
-                                        onNewSubmission={() => !IS_DEMO && setModal('submission')}
-                                        onRefresh={() => !IS_DEMO && refreshSubs()}
-                                        onStatusChange={handleSubmissionStatusChange}
-                                    />
-                                )}
-                                {activeTab === 'insights' && (
-                                    <InsightsPanel data={insights} />
-                                )}
-                                {activeTab === 'preview' && selectedDoc && (
-                                    IS_DEMO
-                                        ? <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-faint)', fontSize: 13 }}>Preview not available in demo mode.</div>
-                                        : <PDFPreview documentId={selectedDoc.id} versionId={selectedVersion.id} />
-                                )}
+                                    )}
+                                    {activeTab === 'insights' && (
+                                        <InsightsPanel data={insights} />
+                                    )}
+                                    {activeTab === 'preview' && selectedDoc && (
+                                        IS_DEMO
+                                            ? <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-faint)', fontSize: 13 }}>Preview not available in demo mode.</div>
+                                            : <PDFPreview documentId={selectedDoc.id} versionId={selectedVersion.id} />
+                                    )}
+                                </div>
                             </div>
-                        </>
+                        </div>
                     )}
                 </div>
             </div>

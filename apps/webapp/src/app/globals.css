@@ -23,6 +23,12 @@
   --danger-border: #fecaca;
   --paper-bg: #ffffff;
   --paper-text: #111827;
+  --topology-bg: #f4f5f7;
+  --topology-ink: #233a56;
+  --topology-muted: #5c6d84;
+  --topology-grid: rgba(35, 58, 86, 0.16);
+  --topology-head-bg: #1f334d;
+  --topology-head-text: #f5f8fc;
 }
 
 :root[data-theme='dark'] {
@@ -48,6 +54,12 @@
   --danger-border: #6b1c26;
   --paper-bg: #f8fafc;
   --paper-text: #111827;
+  --topology-bg: #101c2e;
+  --topology-ink: #d7e4f5;
+  --topology-muted: #98acc8;
+  --topology-grid: rgba(148, 176, 214, 0.24);
+  --topology-head-bg: #334f73;
+  --topology-head-text: #f4f8ff;
 }
 
 @theme inline {
@@ -240,8 +252,6 @@ input:focus, textarea:focus, select:focus {
   flex-shrink: 0;
 }
 
-.sidebar-toggle { display: none; }
-
 .dashboard-body {
   display: flex;
   flex: 1;
@@ -249,23 +259,48 @@ input:focus, textarea:focus, select:focus {
   position: relative;
 }
 
-.sidebar {
-  width: 240px;
-  flex-shrink: 0;
-  border-right: 1px solid var(--border);
-  background: var(--surface);
-  overflow: auto;
+.main-panel {
+  flex: 1;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
 }
 
-.sidebar-overlay { display: none; }
+.doc-switcher {
+  width: min(420px, 44vw);
+  min-width: 160px;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-family: var(--font-mono);
+}
 
-.main-panel {
+.branch-workspace {
+  display: grid;
+  grid-template-columns: minmax(320px, 40%) minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px 16px;
   flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.branch-workspace-left {
+  min-width: 0;
+  min-height: 0;
   overflow: auto;
+}
+
+.branch-workspace-main {
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  overflow: hidden;
 }
 
 .action-buttons {
@@ -290,6 +325,220 @@ input:focus, textarea:focus, select:focus {
   border-radius: 8px;
   padding: 8px 10px;
   background: var(--panel);
+}
+
+.topology-shell {
+  position: relative;
+  border: 1px solid color-mix(in srgb, var(--topology-ink) 34%, var(--border));
+  border-radius: 8px;
+  background:
+    linear-gradient(var(--topology-ink), var(--topology-ink)) left 10px top 10px / 12px 1px no-repeat,
+    linear-gradient(var(--topology-ink), var(--topology-ink)) left 10px top 10px / 1px 12px no-repeat,
+    linear-gradient(var(--topology-ink), var(--topology-ink)) right 10px top 10px / 12px 1px no-repeat,
+    linear-gradient(var(--topology-ink), var(--topology-ink)) right 10px top 10px / 1px 12px no-repeat,
+    linear-gradient(var(--topology-ink), var(--topology-ink)) left 10px bottom 10px / 12px 1px no-repeat,
+    linear-gradient(var(--topology-ink), var(--topology-ink)) left 10px bottom 10px / 1px 12px no-repeat,
+    linear-gradient(var(--topology-ink), var(--topology-ink)) right 10px bottom 10px / 12px 1px no-repeat,
+    linear-gradient(var(--topology-ink), var(--topology-ink)) right 10px bottom 10px / 1px 12px no-repeat,
+    var(--topology-bg);
+  overflow: hidden;
+}
+
+.topology-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle at center, var(--topology-grid) 0.8px, transparent 0.9px);
+  background-size: 24px 24px;
+  pointer-events: none;
+}
+
+.topology-header {
+  position: relative;
+  z-index: 1;
+  padding: 22px 20px 10px;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.topology-title {
+  margin: 0;
+  font-size: 38px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  color: var(--topology-ink);
+}
+
+.topology-subtitle {
+  margin: 8px 0 0;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--topology-muted);
+}
+
+.topology-create-btn {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-family: var(--font-mono);
+  color: var(--topology-ink);
+  border-color: color-mix(in srgb, var(--topology-ink) 34%, var(--border));
+  background: color-mix(in srgb, var(--topology-bg) 78%, var(--panel));
+  padding: 5px 12px;
+}
+
+.topology-create-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--topology-ink) 10%, var(--topology-bg));
+}
+
+.topology-scroll {
+  position: relative;
+  z-index: 1;
+  overflow: auto;
+  padding: 4px 8px 14px;
+}
+
+.topology-canvas {
+  position: relative;
+}
+
+.topology-lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.topology-lane-guide {
+  stroke: var(--topology-grid);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.topology-edge {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+  vector-effect: non-scaling-stroke;
+}
+
+.topology-branch-tag {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  border: 1px solid currentColor;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--topology-bg) 86%, var(--panel));
+  padding: 2px 8px;
+  font-size: 11px;
+  letter-spacing: 0.11em;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.topology-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 12px;
+  height: 12px;
+  border: 1px solid currentColor;
+  border-radius: 0;
+  background: var(--topology-bg);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.topology-node:hover {
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+.topology-node-head {
+  background: currentColor;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 28%, transparent);
+}
+
+.topology-entry {
+  position: absolute;
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 4px 8px;
+  cursor: pointer;
+  text-align: left;
+  border-radius: 3px;
+  color: var(--topology-ink);
+  font-family: var(--font-mono);
+  transition: background 0.12s ease;
+}
+
+.topology-entry:hover {
+  background: color-mix(in srgb, var(--topology-ink) 8%, transparent);
+}
+
+.topology-entry-head {
+  background: color-mix(in srgb, var(--selected-bg) 65%, transparent);
+}
+
+.topology-hash {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--topology-ink) 35%, var(--border));
+  font-size: 11px;
+  line-height: 1;
+  color: var(--topology-ink);
+  flex-shrink: 0;
+}
+
+.topology-head-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 7px;
+  background: var(--topology-head-bg);
+  color: var(--topology-head-text);
+  border: 1px solid var(--topology-head-bg);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.topology-message {
+  font-size: 12px;
+  color: var(--topology-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topology-age {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--topology-muted);
+  flex-shrink: 0;
+}
+
+.topology-empty {
+  position: relative;
+  z-index: 1;
+  padding: 20px;
+  font-size: 13px;
+  color: var(--topology-muted);
 }
 
 .editor-preview-layout {
@@ -452,29 +701,9 @@ input:focus, textarea:focus, select:focus {
 /* ── mobile breakpoint ───────────────────────────────────────────────────────── */
 
 @media (max-width: 640px) {
-  .sidebar-toggle { display: inline-flex; }
-
-  .sidebar {
-    position: fixed;
-    top: 44px;
-    left: 0;
-    bottom: 0;
-    z-index: 40;
-    transform: translateX(-100%);
-    transition: transform 0.2s ease;
-    box-shadow: 2px 0 12px rgba(0, 0, 0, 0.08);
-  }
-
-  .sidebar.sidebar-open {
-    transform: translateX(0);
-  }
-
-  .sidebar-overlay {
-    display: block;
-    position: fixed;
-    inset: 44px 0 0 0;
-    background: rgba(0, 0, 0, 0.25);
-    z-index: 39;
+  .doc-switcher {
+    width: min(220px, 58vw);
+    min-width: 120px;
   }
 
   .modal {
@@ -501,9 +730,31 @@ input:focus, textarea:focus, select:focus {
     font-size: 11px;
   }
 
+  .branch-workspace {
+    grid-template-columns: 1fr;
+    padding: 8px;
+    gap: 10px;
+  }
+
+  .branch-workspace-left {
+    max-height: 38dvh;
+  }
+
   .editor-preview-layout {
     grid-template-columns: 1fr;
     gap: 10px;
+  }
+
+  .topology-header {
+    padding: 16px 14px 8px;
+  }
+
+  .topology-title {
+    font-size: 28px;
+  }
+
+  .topology-scroll {
+    padding: 2px 6px 12px;
   }
 
   .preview-pane {
