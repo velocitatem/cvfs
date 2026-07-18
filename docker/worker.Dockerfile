@@ -32,4 +32,8 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
 RUN useradd --create-home --shell /bin/bash app
 RUN chown -R app:app /app
 USER app
-CMD ["celery", "-A", "worker.worker:app", "worker", "--loglevel=info"]
+
+# Solo pool runs one process, not one per CPU core - the default prefork pool
+# forks a worker per core and each fork carries a full copy of the imported
+# app (dlib, boto3, etc), which dominates idle RAM on a small deployment.
+CMD ["celery", "-A", "worker.worker:app", "worker", "--loglevel=info", "--pool=solo"]

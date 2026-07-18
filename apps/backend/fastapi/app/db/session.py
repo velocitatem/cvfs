@@ -10,7 +10,11 @@ from app.db.base import Base
 
 settings = get_settings()
 engine = create_async_engine(
-    settings.database_url, echo=settings.environment == "local", future=True
+    settings.database_url,
+    echo=settings.environment == "local",
+    future=True,
+    pool_size=3,
+    max_overflow=2,
 )
 AsyncSessionLocal = async_sessionmaker(
     bind=engine, expire_on_commit=False, class_=AsyncSession

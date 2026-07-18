@@ -33,6 +33,7 @@ services:
     depends_on:
       - backend
     restart: unless-stopped
+    mem_limit: 256m
 
   backend:
     container_name: "cvfs-backend"
@@ -57,6 +58,8 @@ services:
       - AUTH_OIDC_ISSUER=${AUTH_OIDC_ISSUER:-}
       - AUTH_OIDC_AUDIENCE=${AUTH_OIDC_AUDIENCE:-}
       - AUTH_DISABLE_VERIFICATION=${AUTH_DISABLE_VERIFICATION:-true}
+      - MCP_API_KEY=${MCP_API_KEY:-}
+      - MCP_OWNER_ID=${MCP_OWNER_ID:-dev-user}
     ports:
       - "${BACKEND_PORT:-8080}:8080"
     depends_on:
@@ -66,6 +69,9 @@ services:
     networks:
       - cvfs-network
     restart: unless-stopped
+    # Headroom above idle usage: LibreOffice headless PDF conversion runs as a
+    # subprocess of this container and can spike well past the process's own footprint.
+    mem_limit: 768m
 
   worker:
     container_name: "cvfs-worker"
@@ -89,15 +95,18 @@ services:
     networks:
       - cvfs-network
     restart: unless-stopped
+    mem_limit: 256m
 
   redis:
     container_name: "cvfs-redis"
     image: redis:7-alpine
+    command: redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru --save ""
     volumes:
       - redis_data:/data
     networks:
       - cvfs-network
     restart: unless-stopped
+    mem_limit: 96m
 
   postgres:
     image: postgres:15-alpine
@@ -106,11 +115,13 @@ services:
       POSTGRES_DB: resume_branches
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    command: postgres -c shared_buffers=64MB -c max_connections=20 -c work_mem=4MB
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
       - cvfs-network
     restart: unless-stopped
+    mem_limit: 192m
 
   minio:
     image: minio/minio:latest
@@ -118,6 +129,9 @@ services:
     environment:
       - MINIO_ROOT_USER=${MINIO_ROOT_USER:-minioadmin}
       - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-minioadmin}
+      # Cap the Go heap and GC target so MinIO's idle footprint stays bounded
+      - GOMEMLIMIT=192MiB
+      - GOGC=40
     volumes:
       - minio_data:/data
     command: server /data --console-address ":9001"
@@ -126,6 +140,7 @@ services:
     networks:
       - cvfs-network
     restart: unless-stopped
+    mem_limit: 256m
 
   create-bucket:
     image: minio/mc
