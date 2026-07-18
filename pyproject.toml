@@ -17,6 +17,7 @@ dependencies = [
   "flask-cors",
   "httpx",
   "boto3",
+  "mcp",
   "pydantic",
   "pydantic-settings",
   "python-docx",

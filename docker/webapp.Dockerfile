@@ -32,4 +32,5 @@ COPY --from=builder /app/public ./public
 COPY --from=builder /app/next.config.ts ./next.config.ts
 
 EXPOSE 3000
-CMD ["bun", "run", "start"]
+# --smol trims bun's JS heap sizing for low-memory hosts
+CMD ["bun", "--smol", "run", "start"]

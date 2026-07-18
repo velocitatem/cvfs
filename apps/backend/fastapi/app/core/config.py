@@ -47,6 +47,11 @@ class Settings(BaseSettings):
     )
     publish_domain: str = Field(default="cv.alves.world", alias="CV_PUBLIC_DOMAIN")
 
+    # MCP server (exposes CV/branch management as tools for external agents).
+    # Unset means the /mcp endpoint stays disabled and refuses every request.
+    mcp_api_key: str | None = Field(default=None, alias="MCP_API_KEY")
+    mcp_owner_id: str = Field(default="dev-user", alias="MCP_OWNER_ID")
+
     class Config:
         env_file = ".env"
         extra = "ignore"

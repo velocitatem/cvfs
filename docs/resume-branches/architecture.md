@@ -54,3 +54,30 @@ make lift.minio       # MinIO bucket
 - Redis, Postgres, and MinIO run either inside Dokploy or via managed offerings.
 
 See `docs/resume-branches/dokploy.md` for concrete API payloads.
+
+## MCP Server (agent access)
+
+The FastAPI backend mounts an MCP (Model Context Protocol) server at `POST
+{api_base_url}/mcp` — the same process, no extra container. Point any
+MCP-compatible client (Claude, ChatGPT, etc.) at that URL with header
+`Authorization: Bearer $MCP_API_KEY` to give it full read/write access to one
+owner's CVs (`MCP_OWNER_ID`, `dev-user` by default). The endpoint refuses every
+request with 503 while `MCP_API_KEY` is unset.
+
+Tools mirror the domain model: `list_cvs`/`get_cv`/`create_cv`/`delete_cv` for
+documents, `get_branch_fields`/`edit_branch_fields`/`create_branch`/`delete_branch`
+for branches and field-level patches (`replace_text`, `remove_block`,
+`suppress_block`, `boost_keyword`, `reorder_section` — see `describe_schema`),
+`download_cv_docx`/`preview_cv_pdf`/`replace_branch_source_docx` for artifacts,
+the `*_submission*` tools for job-tailoring workflows, and `publish_cv` for
+public links. Implementation: `apps/backend/fastapi/app/mcp_server.py`.
+
+## RAM footprint
+
+Tuned for a low-traffic personal deployment: the Celery worker runs Celery's
+`solo` pool (one process instead of one per CPU core), the webapp runs under
+`bun --smol`, Postgres/Redis/MinIO get conservative memory-related flags
+(`shared_buffers`, `maxmemory`, `GOGC`/`GOMEMLIMIT`), and each container in
+`docker-compose*.yml` carries a `mem_limit` ceiling. The backend's limit stays
+generous (768m) because on-demand LibreOffice PDF conversion runs as a
+subprocess of that container and needs headroom above its own idle footprint.
