@@ -153,6 +153,23 @@ function buildReorderPatches(basePaths: string[], desiredPaths: string[]) {
     return patches;
 }
 
+function buildPropagationPatches(
+    sourceBlocks: StructuredBlock[],
+    targetBlocks: StructuredBlock[],
+) {
+    const targetMap = new Map(targetBlocks.map(block => [block.path, block]));
+    return sourceBlocks.flatMap(block => {
+        const target = targetMap.get(block.path);
+        if (!target || target.text === block.text) return [];
+        return [{
+            target_path: block.path,
+            operation: 'replace_text',
+            old_value: target.text,
+            new_value: block.text,
+        }];
+    });
+}
+
 function detectSectionName(blocks: StructuredBlock[], index: number) {
     for (let i = index; i >= 0; i -= 1) {
         const candidate = blocks[i];
@@ -1051,12 +1068,20 @@ export default function Dashboard() {
         setPropagateLoading(true);
         setPropagateError('');
         try {
-            await Promise.all(descendants.map(d =>
-                appendPatches(d.id, version.patches.map(p => ({
-                    target_path: p.target_path, operation: p.operation,
-                    old_value: p.old_value ?? undefined, new_value: p.new_value ?? undefined,
-                })) as Record<string, unknown>[])
-            ));
+            const sourceBlocks = version.structured_blocks ?? [];
+            const operations = descendants.flatMap(descendant => {
+                const patches = buildPropagationPatches(
+                    sourceBlocks,
+                    descendant.structured_blocks ?? [],
+                );
+                if (!patches.length) return [];
+                return [appendPatches(descendant.id, patches as Record<string, unknown>[])];
+            });
+            if (!operations.length) {
+                setPropagateError('No downstream blocks needed overriding.');
+                return;
+            }
+            await Promise.all(operations);
             await refreshDocs();
         } catch (e: unknown) {
             setPropagateError(e instanceof Error ? e.message : 'Propagation failed');
