@@ -6,6 +6,7 @@ export type StructuredBlock = {
     block_type: string;
     text: string;
     keywords: string[];
+    metadata?: Record<string, unknown>;
 };
 
 export type Patch = {

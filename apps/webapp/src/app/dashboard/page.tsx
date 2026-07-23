@@ -174,6 +174,51 @@ function keepTheme(theme: 'light' | 'dark') {
 
 const EMPTY_BLOCKS: StructuredBlock[] = [];
 
+function LivePreview({ blocks }: { blocks: StructuredBlock[] }) {
+    if (!blocks.length) {
+        return <div className="preview-empty">No structured blocks to preview.</div>;
+    }
+
+    return (
+        <div className="preview-paper">
+            {blocks.map(block => {
+                if (block.metadata?.suppressed) return null;
+
+                if (block.block_type === 'heading') {
+                    return (
+                        <h3 key={block.path} style={{ margin: '0 0 10px', fontSize: 16, fontWeight: 700 }}>
+                            {block.text}
+                        </h3>
+                    );
+                }
+
+                if (block.block_type === 'bullet') {
+                    return (
+                        <div key={block.path} style={{ display: 'flex', gap: 8, marginBottom: 8, fontSize: 13, lineHeight: 1.5 }}>
+                            <span aria-hidden="true">•</span>
+                            <span>{block.text}</span>
+                        </div>
+                    );
+                }
+
+                if (block.block_type === 'skills') {
+                    return (
+                        <p key={block.path} style={{ margin: '0 0 10px', fontSize: 13, lineHeight: 1.5, fontWeight: 600 }}>
+                            {block.text}
+                        </p>
+                    );
+                }
+
+                return (
+                    <p key={block.path} style={{ margin: '0 0 10px', fontSize: 13, lineHeight: 1.5 }}>
+                        {block.text}
+                    </p>
+                );
+            })}
+        </div>
+    );
+}
+
 // ── modals ────────────────────────────────────────────────────────────────────
 
 function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: (doc: Document) => void }) {
@@ -744,6 +789,8 @@ export default function Dashboard() {
     const [subsLoading, setSubsLoading] = useState(false);
     const [pendingEdits, setPendingEdits] = useState<Map<string, { old_value: string; new_value: string }>>(new Map());
     const [draftOrder, setDraftOrder] = useState<string[] | null>(null);
+    const [sidebarOpen, setSidebarOpen] = useState(false);
+    const [docHovered, setDocHovered] = useState<string | null>(null);
     const [applyLoading, setApplyLoading] = useState(false);
     const [applyError, setApplyError] = useState('');
     const [insights, setInsights] = useState<InsightsResult | null>(null);
@@ -929,16 +976,6 @@ export default function Dashboard() {
         } finally {
             setUploadBranchLoading(false);
         }
-    };
-
-    const handleCopyMarkdown = (versionId: string) => {
-        if (!selectedDoc) return;
-        const versionMap = new Map(selectedDoc.versions.map(v => [v.id, v]));
-        const sections = selectedDoc.versions
-            .filter(v => v.id === versionId || selectedDoc.versions.some(x => x.id === versionId))
-            .map(v => versionToMarkdown(v, v.parent_version_id ? (versionMap.get(v.parent_version_id ?? '')?.branch_name) : undefined));
-        const md = `# ${selectedDoc.title}\n\n${sections.join('\n\n---\n\n')}`;
-        navigator.clipboard.writeText(md).catch(() => {});
     };
 
     const handleCopyBranchMarkdown = (versionId: string) => {
@@ -1286,7 +1323,6 @@ export default function Dashboard() {
                             </aside>
 
                             <div className="branch-workspace-main">
-                                {/* version header */}
                                 <div style={{ padding: '16px 20px 0', flexShrink: 0 }}>
                                     <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12, gap: 12 }}>
                                         <div style={{ minWidth: 0 }}>
@@ -1311,7 +1347,6 @@ export default function Dashboard() {
                                             </div>
                                         </div>
 
-                                        {/* action buttons */}
                                         <div className="action-buttons">
                                             {!IS_DEMO && <button className="btn btn-ghost" onClick={openBranchModal}>Branch</button>}
                                             {!IS_DEMO && <button className="btn btn-ghost" onClick={() => { setModal('submission'); }}>Submit</button>}
@@ -1424,7 +1459,6 @@ export default function Dashboard() {
                                         </details>
                                     )}
 
-                                    {/* staged edits bar */}
                                     {pendingCount > 0 && (
                                         <div className="warning-strip">
                                             <span className="text">
@@ -1458,9 +1492,30 @@ export default function Dashboard() {
                                         </div>
                                     )}
 
-                                    {/* tabs */}
+                                    {uploadBranchError && (
+                                        <div style={{
+                                            padding: '6px 12px', background: '#fef2f2', border: '1px solid #fca5a5',
+                                            borderRadius: 5, marginBottom: 12, fontSize: 12, color: '#b91c1c',
+                                            display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                                        }}>
+                                            <span>{uploadBranchError}</span>
+                                            <button className="btn btn-ghost" style={{ fontSize: 11, padding: '1px 6px' }} onClick={() => setUploadBranchError('')}>×</button>
+                                        </div>
+                                    )}
+
+                                    {propagateError && (
+                                        <div style={{
+                                            padding: '6px 12px', background: '#fef2f2', border: '1px solid #fca5a5',
+                                            borderRadius: 5, marginBottom: 12, fontSize: 12, color: '#b91c1c',
+                                            display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                                        }}>
+                                            <span>{propagateError}</span>
+                                            <button className="btn btn-ghost" style={{ fontSize: 11, padding: '1px 6px' }} onClick={() => setPropagateError('')}>×</button>
+                                        </div>
+                                    )}
+
                                     <div style={{ display: 'flex', gap: 0, borderBottom: '1px solid var(--border)', overflowX: 'auto' }}>
-                                        {(['content', 'patches', 'submissions', 'insights'] as Tab[]).map(t => (
+                                        {(['content', 'patches', 'submissions', 'insights', 'preview'] as Tab[]).map(t => (
                                             <button
                                                 key={t}
                                                 onClick={() => setActiveTab(t)}
@@ -1476,49 +1531,8 @@ export default function Dashboard() {
                                             </button>
                                         ))}
                                     </div>
-
-                                {uploadBranchError && (
-                                    <div style={{
-                                        padding: '6px 12px', background: '#fef2f2', border: '1px solid #fca5a5',
-                                        borderRadius: 5, marginBottom: 12, fontSize: 12, color: '#b91c1c',
-                                        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                                    }}>
-                                        <span>{uploadBranchError}</span>
-                                        <button className="btn btn-ghost" style={{ fontSize: 11, padding: '1px 6px' }} onClick={() => setUploadBranchError('')}>×</button>
-                                    </div>
-                                )}
-
-                                {propagateError && (
-                                    <div style={{
-                                        padding: '6px 12px', background: '#fef2f2', border: '1px solid #fca5a5',
-                                        borderRadius: 5, marginBottom: 12, fontSize: 12, color: '#b91c1c',
-                                        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                                    }}>
-                                        <span>{propagateError}</span>
-                                        <button className="btn btn-ghost" style={{ fontSize: 11, padding: '1px 6px' }} onClick={() => setPropagateError('')}>×</button>
-                                    </div>
-                                )}
-
-                                {/* tabs */}
-                                <div style={{ display: 'flex', gap: 0, borderBottom: '1px solid var(--border)', overflowX: 'auto' }}>
-                                    {(['content', 'patches', 'submissions', 'insights', 'preview'] as Tab[]).map(t => (
-                                        <button
-                                            key={t}
-                                            onClick={() => setActiveTab(t)}
-                                            style={{
-                                                padding: '6px 14px', fontSize: 13, background: 'none', border: 'none',
-                                                cursor: 'pointer', color: activeTab === t ? 'var(--text)' : 'var(--text-muted)',
-                                                borderBottom: activeTab === t ? '2px solid var(--text)' : '2px solid transparent',
-                                                fontWeight: activeTab === t ? 500 : 400,
-                                                marginBottom: -1, transition: 'color 0.1s', whiteSpace: 'nowrap',
-                                            }}
-                                        >
-                                            {t === 'patches' ? `Changes (${selectedVersion.patches.length})` : t.charAt(0).toUpperCase() + t.slice(1)}
-                                        </button>
-                                    ))}
                                 </div>
 
-                                {/* tab content */}
                                 <div style={{ padding: activeTab === 'preview' ? 0 : '16px 20px', flex: 1, overflow: activeTab === 'preview' ? 'hidden' : 'auto' }}>
                                     {activeTab === 'content' && (
                                         <div className="editor-preview-layout">
@@ -1573,7 +1587,7 @@ export default function Dashboard() {
                                     {activeTab === 'insights' && (
                                         <InsightsPanel data={insights} />
                                     )}
-                                    {activeTab === 'preview' && selectedDoc && (
+                                    {activeTab === 'preview' && (
                                         IS_DEMO
                                             ? <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-faint)', fontSize: 13 }}>Preview not available in demo mode.</div>
                                             : <PDFPreview documentId={selectedDoc.id} versionId={selectedVersion.id} />
