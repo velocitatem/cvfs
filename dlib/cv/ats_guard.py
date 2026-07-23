@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Iterable
 
 from .schema import PatchPayload, PatchOperation, StructuredDocument
@@ -14,9 +15,11 @@ def validate_patchset(
     patches: Iterable[PatchPayload],
     *,
     max_growth_ratio: float = 1.45,
+    baseline_lengths: Mapping[str, int] | None = None,
 ) -> None:
     patch_list = list(patches)
     block_map = {block.path: block for block in document.blocks}
+    baseline_lengths = baseline_lengths or {}
     for patch in patch_list:
         block = block_map.get(patch.target_path)
         if not block:
@@ -26,7 +29,10 @@ def validate_patchset(
         if patch.operation == PatchOperation.REPLACE_TEXT:
             if not patch.new_value:
                 raise PatchValidationError("replace_text requires new_value")
-            baseline = len(block.text.strip()) or 1
+            baseline = max(
+                len(block.text.strip()),
+                int(baseline_lengths.get(patch.target_path, 0) or 0),
+            ) or 1
             if len(patch.new_value.strip()) / baseline > max_growth_ratio:
                 raise PatchValidationError("Patch grows text beyond ATS safe threshold")
         if patch.operation == PatchOperation.REORDER_SECTION:

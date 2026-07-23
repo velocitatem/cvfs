@@ -434,6 +434,17 @@ function ContentTab({
                     <div
                         key={b.path}
                         className={`content-row${pending ? ' row-pending' : ''}${dragOverPath === b.path ? ' row-drop-target' : ''}`}
+                        draggable={!isEditing}
+                        onDragStart={event => {
+                            if (isEditing) return;
+                            event.dataTransfer.effectAllowed = 'move';
+                            event.dataTransfer.setData('text/plain', b.path);
+                            setDraggingPath(b.path);
+                        }}
+                        onDragEnd={() => {
+                            setDraggingPath(null);
+                            setDragOverPath(null);
+                        }}
                         onDragOver={event => {
                             event.preventDefault();
                             if (draggingPath && draggingPath !== b.path) {
@@ -449,68 +460,46 @@ function ContentTab({
                             setDragOverPath(null);
                             setDraggingPath(null);
                         }}
+                        title={label}
                     >
-                        <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-                            <button
-                                type="button"
-                                className="drag-handle"
-                                draggable
-                                onDragStart={event => {
-                                    event.dataTransfer.effectAllowed = 'move';
-                                    event.dataTransfer.setData('text/plain', b.path);
-                                    setDraggingPath(b.path);
-                                }}
-                                onDragEnd={() => {
-                                    setDraggingPath(null);
-                                    setDragOverPath(null);
-                                }}
-                                title="Drag to reorder"
-                                aria-label={`Reorder ${label}`}
-                            >
-                                ⋮⋮
-                            </button>
-                            <div style={{ width: 180, flexShrink: 0, paddingTop: 1 }}>
-                                <div className="content-tag">{label}</div>
-                                <div className="content-path">{b.path}</div>
+                        {isEditing ? (
+                            <div style={{ width: '100%' }}>
+                                <textarea
+                                    value={draft}
+                                    onChange={e => setDraft(e.target.value)}
+                                    onKeyDown={e => { if (e.key === 'Enter' && e.metaKey) saveEdit(b); if (e.key === 'Escape') cancelEdit(); }}
+                                    style={{ width: '100%', minHeight: 64, fontSize: 13, resize: 'vertical', marginBottom: 6 }}
+                                    autoFocus
+                                />
+                                <div style={{ display: 'flex', gap: 6 }}>
+                                    <button className="btn btn-primary" style={{ fontSize: 11, padding: '3px 8px' }} onClick={() => saveEdit(b)}>
+                                        Stage edit
+                                    </button>
+                                    <button className="btn btn-ghost" style={{ fontSize: 11, padding: '3px 8px' }} onClick={cancelEdit}>
+                                        Cancel
+                                    </button>
+                                </div>
                             </div>
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                                {isEditing ? (
-                                    <>
-                                        <textarea
-                                            value={draft}
-                                            onChange={e => setDraft(e.target.value)}
-                                            onKeyDown={e => { if (e.key === 'Enter' && e.metaKey) saveEdit(b); if (e.key === 'Escape') cancelEdit(); }}
-                                            style={{ width: '100%', minHeight: 60, fontSize: 13, resize: 'vertical', marginBottom: 6 }}
-                                            autoFocus
-                                        />
-                                        <div style={{ display: 'flex', gap: 6 }}>
-                                            <button className="btn btn-primary" style={{ fontSize: 11, padding: '3px 8px' }} onClick={() => saveEdit(b)}>
-                                                Stage edit
-                                            </button>
-                                            <button className="btn btn-ghost" style={{ fontSize: 11, padding: '3px 8px' }} onClick={cancelEdit}>
-                                                Cancel
-                                            </button>
-                                        </div>
-                                    </>
-                                ) : (
-                                    <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-                                        <span style={{
-                                            fontSize: 13, color: pending ? 'var(--warn)' : 'var(--text)',
-                                            lineHeight: 1.5, flex: 1,
-                                        }}>
-                                            {pending ? pending.new_value : b.text}
-                                        </span>
-                                        <button
-                                            className="btn btn-ghost"
-                                            style={{ fontSize: 11, padding: '2px 7px', flexShrink: 0 }}
-                                            onClick={() => startEdit(b)}
-                                        >
-                                            Edit
-                                        </button>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
+                        ) : (
+                            <>
+                                <span style={{
+                                    fontSize: 14,
+                                    color: pending ? 'var(--warn)' : 'var(--text)',
+                                    lineHeight: 1.55,
+                                    flex: 1,
+                                    minWidth: 0,
+                                }}>
+                                    {pending ? pending.new_value : b.text}
+                                </span>
+                                <button
+                                    className="btn btn-ghost"
+                                    style={{ fontSize: 11, padding: '2px 10px', flexShrink: 0, alignSelf: 'flex-start' }}
+                                    onClick={() => startEdit(b)}
+                                >
+                                    Edit
+                                </button>
+                            </>
+                        )}
                     </div>
                 );
             })}

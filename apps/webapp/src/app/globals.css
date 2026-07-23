@@ -541,61 +541,30 @@ input:focus, textarea:focus, select:focus {
   color: var(--topology-muted);
 }
 
-.editor-preview-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
-  gap: 14px;
-  height: 100%;
-  min-height: 0;
-}
-
-.editor-pane,
-.preview-pane {
+.editor-pane {
   min-height: 0;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--panel);
   overflow: auto;
-}
-
-.editor-pane {
-  padding: 8px 12px;
-}
-
-.preview-pane {
-  background: var(--panel-elevated);
   padding: 10px 12px;
-}
-
-.preview-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
-}
-
-.preview-paper {
-  width: min(100%, 520px);
-  margin: 0 auto;
-  padding: 22px;
-  border: 1px solid #d7dee7;
-  border-radius: 6px;
-  background: var(--paper-bg);
-  color: var(--paper-text);
-  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
-}
-
-.preview-empty {
-  padding: 18px;
-  font-size: 13px;
-  color: var(--text-faint);
-  text-align: center;
 }
 
 .content-row {
   border-bottom: 1px solid var(--border);
-  padding: 7px 0;
+  padding: 10px 4px;
   transition: background 0.12s;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.content-row[draggable='true'] {
+  cursor: grab;
+}
+
+.content-row[draggable='true']:active {
+  cursor: grabbing;
 }
 
 .content-row.row-pending {
@@ -604,33 +573,6 @@ input:focus, textarea:focus, select:focus {
 
 .content-row.row-drop-target {
   background: color-mix(in srgb, var(--selected-bg) 72%, transparent);
-}
-
-.drag-handle {
-  font-size: 13px;
-  color: var(--text-faint);
-  cursor: grab;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--panel-elevated);
-  padding: 0 5px;
-  line-height: 1.2;
-}
-
-.drag-handle:active {
-  cursor: grabbing;
-}
-
-.content-tag {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-muted);
-}
-
-.content-path {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--text-faint);
 }
 
 .published-menu {
@@ -740,11 +682,6 @@ input:focus, textarea:focus, select:focus {
     max-height: 38dvh;
   }
 
-  .editor-preview-layout {
-    grid-template-columns: 1fr;
-    gap: 10px;
-  }
-
   .topology-header {
     padding: 16px 14px 8px;
   }
@@ -757,7 +694,4 @@ input:focus, textarea:focus, select:focus {
     padding: 2px 6px 12px;
   }
 
-  .preview-pane {
-    max-height: 48dvh;
-  }
 }

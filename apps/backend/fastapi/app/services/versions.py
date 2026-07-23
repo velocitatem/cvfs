@@ -39,6 +39,44 @@ def _diff_blocks(old: list[dict], new: list[dict]) -> list[PatchPayload]:
     return patches
 
 
+def _build_document_from_version(version: CvVersion) -> StructuredDocument:
+    return StructuredDocument(
+        version_label=version.version_label,
+        blocks=[
+            StructuredBlock.model_validate(block)
+            for block in version.structured_blocks or []
+        ],
+    )
+
+
+async def _ancestor_baseline_lengths(
+    session: AsyncSession, version: CvVersion
+) -> dict[str, int]:
+    if not version.parent_version_id:
+        return {}
+
+    stmt = select(CvVersion).where(CvVersion.document_id == version.document_id)
+    result = await session.execute(stmt)
+    versions = {item.id: item for item in result.scalars()}
+
+    baseline_lengths: dict[str, int] = {}
+    current_parent_id = version.parent_version_id
+    seen: set[str] = set()
+    while current_parent_id and current_parent_id not in seen:
+        seen.add(current_parent_id)
+        parent = versions.get(current_parent_id)
+        if not parent:
+            break
+        for raw_block in parent.structured_blocks or []:
+            block = StructuredBlock.model_validate(raw_block)
+            baseline_lengths[block.path] = max(
+                baseline_lengths.get(block.path, 0), len(block.text.strip())
+            )
+        current_parent_id = parent.parent_version_id
+
+    return baseline_lengths
+
+
 async def create_branch(
     session: AsyncSession,
     *,
@@ -59,13 +97,7 @@ async def create_branch(
     if not parent:
         return None
 
-    base_doc = StructuredDocument(
-        version_label=parent.version_label,
-        blocks=[
-            StructuredBlock.model_validate(block)
-            for block in parent.structured_blocks or []
-        ],
-    )
+    base_doc = _build_document_from_version(parent)
     patch_models = [PatchPayload.model_validate(item) for item in patches]
     if patch_models:
         validate_patchset(base_doc, patch_models)
@@ -136,14 +168,12 @@ async def append_patches_to_version(
     if not patch_models:
         return version
 
-    base_doc = StructuredDocument(
-        version_label=version.version_label,
-        blocks=[
-            StructuredBlock.model_validate(block)
-            for block in version.structured_blocks or []
-        ],
+    base_doc = _build_document_from_version(version)
+    validate_patchset(
+        base_doc,
+        patch_models,
+        baseline_lengths=await _ancestor_baseline_lengths(session, version),
     )
-    validate_patchset(base_doc, patch_models)
     updated_doc = apply_patchset(base_doc, patch_models)
 
     version.structured_blocks = [block.model_dump() for block in updated_doc.blocks]
