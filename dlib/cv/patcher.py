@@ -2,7 +2,18 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from .schema import PatchOperation, PatchPayload, StructuredDocument
+from .schema import PatchOperation, PatchPayload, StructuredBlock, StructuredDocument
+
+
+def _new_block_path(blocks: list[StructuredBlock], block_type: str) -> str:
+    """Next free '{block_type}[n]' path, following the same numbering scheme the parser uses."""
+    existing = {block.path for block in blocks}
+    n = sum(1 for block in blocks if block.block_type == block_type) + 1
+    path = f"{block_type}[{n}]"
+    while path in existing:
+        n += 1
+        path = f"{block_type}[{n}]"
+    return path
 
 
 def apply_patchset(
@@ -10,6 +21,25 @@ def apply_patchset(
 ) -> StructuredDocument:
     working = StructuredDocument.model_validate(deepcopy(document.model_dump()))
     for patch in patches:
+        if patch.operation == PatchOperation.INSERT_BLOCK:
+            metadata = patch.metadata or {}
+            block_type = metadata.get("block_type", "text")
+            new_block = StructuredBlock(
+                path=_new_block_path(working.blocks, block_type),
+                block_type=block_type,
+                text=patch.new_value or "",
+                keywords=list(metadata.get("keywords", [])),
+            )
+            anchor_index = next(
+                (i for i, b in enumerate(working.blocks) if b.path == patch.target_path),
+                None,
+            )
+            if anchor_index is None:
+                working.blocks.append(new_block)
+            else:
+                insert_at = anchor_index + (1 if metadata.get("position", "after") == "after" else 0)
+                working.blocks.insert(insert_at, new_block)
+            continue
         block = working.get_block(patch.target_path)
         if not block:
             continue

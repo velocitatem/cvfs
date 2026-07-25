@@ -151,6 +151,10 @@ async def describe_schema() -> dict[str, Any]:
             "boost_keyword": "Prepend new_value to the field's keyword list (does not change text).",
             "reorder_section": "Move a field to a new position. Requires "
             "metadata={'target_index': N} (0-based).",
+            "insert_block": "Add a brand new field, e.g. a new bullet point. Requires new_value "
+            "(the text) and metadata={'block_type': ...}. target_path is optional and names an "
+            "existing field to insert next to - with metadata={'position': 'before'|'after'} "
+            "(defaults to 'after'); omit target_path to append at the end of the document.",
         },
     }
 
