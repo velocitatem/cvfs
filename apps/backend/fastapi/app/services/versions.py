@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from difflib import SequenceMatcher
+
 from fastapi import UploadFile
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,21 +22,40 @@ from app.services.storage import persist_upload
 
 
 def _diff_blocks(old: list[dict], new: list[dict]) -> list[PatchPayload]:
-    old_map = {b["path"]: b for b in old}
-    new_map = {b["path"]: b for b in new}
+    """Diff two block snapshots by document position (not by path - a paragraph inserted
+    mid-document shifts every path after it, so matching by path would misread that shift
+    as a run of unrelated replacements). A matched pair becomes a replace_text, a dropped
+    old block becomes remove_block, and a new block with no old counterpart becomes
+    insert_block anchored before the next surviving old block (or appended if it's now
+    the last block)."""
+    matcher = SequenceMatcher(None, [b["text"] for b in old], [b["text"] for b in new], autojunk=False)
     patches: list[PatchPayload] = []
-    for path, nb in new_map.items():
-        ob = old_map.get(path)
-        if ob and ob["text"] != nb["text"]:
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        next_anchor = old[i2]["path"] if i2 < len(old) else None
+        pair_count = min(i2 - i1, j2 - j1)
+        for k in range(pair_count):
+            ob, nb = old[i1 + k], new[j1 + k]
             patches.append(PatchPayload(
-                target_path=path, operation=PatchOperation.REPLACE_TEXT,
+                target_path=ob["path"], operation=PatchOperation.REPLACE_TEXT,
                 old_value=ob["text"], new_value=nb["text"],
             ))
-    for path, ob in old_map.items():
-        if path not in new_map and ob.get("block_type") != "heading":
+        for oi in range(i1 + pair_count, i2):
+            ob = old[oi]
+            if ob.get("block_type") != "heading":
+                patches.append(PatchPayload(
+                    target_path=ob["path"], operation=PatchOperation.REMOVE_BLOCK,
+                    old_value=ob["text"],
+                ))
+        for nj in range(j1 + pair_count, j2):
+            nb = new[nj]
+            metadata = {"block_type": nb.get("block_type", "text")}
+            if next_anchor:
+                metadata["position"] = "before"
             patches.append(PatchPayload(
-                target_path=path, operation=PatchOperation.REMOVE_BLOCK,
-                old_value=ob["text"],
+                target_path=next_anchor or "", operation=PatchOperation.INSERT_BLOCK,
+                new_value=nb["text"], metadata=metadata,
             ))
     return patches
 
