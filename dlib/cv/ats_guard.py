@@ -21,6 +21,19 @@ def validate_patchset(
     block_map = {block.path: block for block in document.blocks}
     baseline_lengths = baseline_lengths or {}
     for patch in patch_list:
+        if patch.operation == PatchOperation.INSERT_BLOCK:
+            if patch.target_path and patch.target_path not in block_map:
+                raise PatchValidationError(
+                    f"Target path {patch.target_path} does not exist in base document"
+                )
+            if not patch.new_value or not patch.new_value.strip():
+                raise PatchValidationError("insert_block requires new_value")
+            block_type = (patch.metadata or {}).get("block_type")
+            if block_type not in {"heading", "summary", "bullet", "skills", "table", "meta", "text"}:
+                raise PatchValidationError(
+                    "insert_block requires metadata.block_type to be a valid block type"
+                )
+            continue
         block = block_map.get(patch.target_path)
         if not block:
             raise PatchValidationError(

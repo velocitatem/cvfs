@@ -36,6 +36,7 @@ class PatchOperation(str, Enum):
     REORDER_SECTION = "reorder_section"
     BOOST_KEYWORD = "boost_keyword"
     SUPPRESS_BLOCK = "suppress_block"
+    INSERT_BLOCK = "insert_block"
 
 
 class PatchPayload(BaseModel):

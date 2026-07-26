@@ -85,6 +85,7 @@ function statusBadge(status: SubmissionStatus) {
 }
 
 type PendingEdit = { old_value: string; new_value: string };
+type PendingInsert = { tempId: string; afterPath: string | null; block_type: string; text: string };
 
 function titleCase(input: string) {
     return input
@@ -112,6 +113,32 @@ function withPendingEdits(blocks: StructuredBlock[], pendingEdits: Map<string, P
         if (!pending) return block;
         return { ...block, text: pending.new_value };
     });
+}
+
+function withPendingInserts(blocks: StructuredBlock[], pendingInserts: PendingInsert[]) {
+    if (!pendingInserts.length) return blocks;
+    const result = [...blocks];
+    for (const insert of pendingInserts) {
+        const draftBlock: StructuredBlock = {
+            path: insert.tempId,
+            block_type: insert.block_type,
+            text: insert.text,
+            keywords: [],
+            metadata: {},
+        };
+        const anchorIndex = insert.afterPath ? result.findIndex(b => b.path === insert.afterPath) : -1;
+        result.splice(anchorIndex === -1 ? result.length : anchorIndex + 1, 0, draftBlock);
+    }
+    return result;
+}
+
+function buildInsertPatches(pendingInserts: PendingInsert[]) {
+    return pendingInserts.map(insert => ({
+        target_path: insert.afterPath ?? '',
+        operation: 'insert_block',
+        new_value: insert.text,
+        metadata: { block_type: insert.block_type, position: 'after' },
+    }));
 }
 
 function applyPathOrder(blocks: StructuredBlock[], orderedPaths: string[] | null) {
@@ -444,21 +471,86 @@ function PublishModal({ version, onClose, onDone }: { version: Version; onClose:
 
 // ── content tab with inline editing ──────────────────────────────────────────
 
+const INSERTABLE_BLOCK_TYPES = ['bullet', 'text', 'summary', 'skills'] as const;
+
+function InsertComposer({ onAdd, onCancel }: { onAdd: (blockType: string, text: string) => void; onCancel: () => void }) {
+    const [text, setText] = useState('');
+    const [blockType, setBlockType] = useState<string>('bullet');
+
+    const submit = () => {
+        if (!text.trim()) return;
+        onAdd(blockType, text.trim());
+        setText('');
+    };
+
+    return (
+        <div className="content-row" style={{ background: 'var(--bg-subtle, rgba(0,0,0,0.02))' }}>
+            <div style={{ width: '100%' }}>
+                <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+                    <select value={blockType} onChange={e => setBlockType(e.target.value)} style={{ fontSize: 12 }}>
+                        {INSERTABLE_BLOCK_TYPES.map(t => <option key={t} value={t}>{titleCase(t)}</option>)}
+                    </select>
+                </div>
+                <textarea
+                    value={text}
+                    onChange={e => setText(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter' && e.metaKey) submit(); if (e.key === 'Escape') onCancel(); }}
+                    placeholder="New line text…"
+                    style={{ width: '100%', minHeight: 48, fontSize: 13, resize: 'vertical', marginBottom: 6 }}
+                    autoFocus
+                />
+                <div style={{ display: 'flex', gap: 6 }}>
+                    <button className="btn btn-primary" style={{ fontSize: 11, padding: '3px 8px' }} onClick={submit}>
+                        Add line
+                    </button>
+                    <button className="btn btn-ghost" style={{ fontSize: 11, padding: '3px 8px' }} onClick={onCancel}>
+                        Cancel
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function InsertedRow({ insert, onRemove }: { insert: PendingInsert; onRemove: () => void }) {
+    return (
+        <div className="content-row row-pending" style={{ borderStyle: 'dashed' }}>
+            <span style={{ fontSize: 14, color: 'var(--success, #16a34a)', lineHeight: 1.55, flex: 1, minWidth: 0 }}>
+                + {insert.text}
+            </span>
+            <button
+                className="btn btn-ghost"
+                style={{ fontSize: 11, padding: '2px 10px', flexShrink: 0, alignSelf: 'flex-start' }}
+                onClick={onRemove}
+            >
+                Remove
+            </button>
+        </div>
+    );
+}
+
 function ContentTab({
     blocks,
     pendingEdits,
+    pendingInserts,
     onEdit,
     onReorder,
+    onInsert,
+    onRemoveInsert,
 }: {
     blocks: StructuredBlock[];
     pendingEdits: Map<string, PendingEdit>;
+    pendingInserts: PendingInsert[];
     onEdit: (path: string, oldVal: string, newVal: string) => void;
     onReorder: (sourcePath: string, targetPath: string) => void;
+    onInsert: (afterPath: string | null, blockType: string, text: string) => void;
+    onRemoveInsert: (tempId: string) => void;
 }) {
     const [editing, setEditing] = useState<string | null>(null);
     const [draft, setDraft] = useState('');
     const [draggingPath, setDraggingPath] = useState<string | null>(null);
     const [dragOverPath, setDragOverPath] = useState<string | null>(null);
+    const [composingAfter, setComposingAfter] = useState<string | null | 'END'>(null);
 
     const rows = useMemo(() => blocks.map((block, index) => {
         const sectionName = detectSectionName(blocks, index);
@@ -483,6 +575,8 @@ function ContentTab({
 
     const cancelEdit = () => setEditing(null);
 
+    const insertsAfter = (path: string | null) => pendingInserts.filter(insert => insert.afterPath === path);
+
     if (!blocks.length) return (
         <div style={{ padding: '20px 0', color: 'var(--text-faint)', fontSize: 13 }}>No content blocks parsed.</div>
     );
@@ -493,78 +587,112 @@ function ContentTab({
                 const pending = pendingEdits.get(b.path);
                 const isEditing = editing === b.path;
                 return (
-                    <div
-                        key={b.path}
-                        className={`content-row${pending ? ' row-pending' : ''}${dragOverPath === b.path ? ' row-drop-target' : ''}`}
-                        draggable={!isEditing}
-                        onDragStart={event => {
-                            if (isEditing) return;
-                            event.dataTransfer.effectAllowed = 'move';
-                            event.dataTransfer.setData('text/plain', b.path);
-                            setDraggingPath(b.path);
-                        }}
-                        onDragEnd={() => {
-                            setDraggingPath(null);
-                            setDragOverPath(null);
-                        }}
-                        onDragOver={event => {
-                            event.preventDefault();
-                            if (draggingPath && draggingPath !== b.path) {
-                                setDragOverPath(b.path);
-                            }
-                        }}
-                        onDrop={event => {
-                            event.preventDefault();
-                            const sourcePath = event.dataTransfer.getData('text/plain');
-                            if (sourcePath && sourcePath !== b.path) {
-                                onReorder(sourcePath, b.path);
-                            }
-                            setDragOverPath(null);
-                            setDraggingPath(null);
-                        }}
-                        title={label}
-                    >
-                        {isEditing ? (
-                            <div style={{ width: '100%' }}>
-                                <textarea
-                                    value={draft}
-                                    onChange={e => setDraft(e.target.value)}
-                                    onKeyDown={e => { if (e.key === 'Enter' && e.metaKey) saveEdit(b); if (e.key === 'Escape') cancelEdit(); }}
-                                    style={{ width: '100%', minHeight: 64, fontSize: 13, resize: 'vertical', marginBottom: 6 }}
-                                    autoFocus
-                                />
-                                <div style={{ display: 'flex', gap: 6 }}>
-                                    <button className="btn btn-primary" style={{ fontSize: 11, padding: '3px 8px' }} onClick={() => saveEdit(b)}>
-                                        Stage edit
-                                    </button>
-                                    <button className="btn btn-ghost" style={{ fontSize: 11, padding: '3px 8px' }} onClick={cancelEdit}>
-                                        Cancel
-                                    </button>
+                    <div key={b.path}>
+                        <div
+                            className={`content-row${pending ? ' row-pending' : ''}${dragOverPath === b.path ? ' row-drop-target' : ''}`}
+                            draggable={!isEditing}
+                            onDragStart={event => {
+                                if (isEditing) return;
+                                event.dataTransfer.effectAllowed = 'move';
+                                event.dataTransfer.setData('text/plain', b.path);
+                                setDraggingPath(b.path);
+                            }}
+                            onDragEnd={() => {
+                                setDraggingPath(null);
+                                setDragOverPath(null);
+                            }}
+                            onDragOver={event => {
+                                event.preventDefault();
+                                if (draggingPath && draggingPath !== b.path) {
+                                    setDragOverPath(b.path);
+                                }
+                            }}
+                            onDrop={event => {
+                                event.preventDefault();
+                                const sourcePath = event.dataTransfer.getData('text/plain');
+                                if (sourcePath && sourcePath !== b.path) {
+                                    onReorder(sourcePath, b.path);
+                                }
+                                setDragOverPath(null);
+                                setDraggingPath(null);
+                            }}
+                            title={label}
+                        >
+                            {isEditing ? (
+                                <div style={{ width: '100%' }}>
+                                    <textarea
+                                        value={draft}
+                                        onChange={e => setDraft(e.target.value)}
+                                        onKeyDown={e => { if (e.key === 'Enter' && e.metaKey) saveEdit(b); if (e.key === 'Escape') cancelEdit(); }}
+                                        style={{ width: '100%', minHeight: 64, fontSize: 13, resize: 'vertical', marginBottom: 6 }}
+                                        autoFocus
+                                    />
+                                    <div style={{ display: 'flex', gap: 6 }}>
+                                        <button className="btn btn-primary" style={{ fontSize: 11, padding: '3px 8px' }} onClick={() => saveEdit(b)}>
+                                            Stage edit
+                                        </button>
+                                        <button className="btn btn-ghost" style={{ fontSize: 11, padding: '3px 8px' }} onClick={cancelEdit}>
+                                            Cancel
+                                        </button>
+                                    </div>
                                 </div>
-                            </div>
-                        ) : (
-                            <>
-                                <span style={{
-                                    fontSize: 14,
-                                    color: pending ? 'var(--warn)' : 'var(--text)',
-                                    lineHeight: 1.55,
-                                    flex: 1,
-                                    minWidth: 0,
-                                }}>
-                                    {pending ? pending.new_value : b.text}
-                                </span>
-                                <button
-                                    className="btn btn-ghost"
-                                    style={{ fontSize: 11, padding: '2px 10px', flexShrink: 0, alignSelf: 'flex-start' }}
-                                    onClick={() => startEdit(b)}
-                                >
-                                    Edit
-                                </button>
-                            </>
+                            ) : (
+                                <>
+                                    <span style={{
+                                        fontSize: 14,
+                                        color: pending ? 'var(--warn)' : 'var(--text)',
+                                        lineHeight: 1.55,
+                                        flex: 1,
+                                        minWidth: 0,
+                                    }}>
+                                        {pending ? pending.new_value : b.text}
+                                    </span>
+                                    <button
+                                        className="btn btn-ghost"
+                                        style={{ fontSize: 11, padding: '2px 10px', flexShrink: 0, alignSelf: 'flex-start' }}
+                                        onClick={() => setComposingAfter(b.path)}
+                                    >
+                                        + Line
+                                    </button>
+                                    <button
+                                        className="btn btn-ghost"
+                                        style={{ fontSize: 11, padding: '2px 10px', flexShrink: 0, alignSelf: 'flex-start' }}
+                                        onClick={() => startEdit(b)}
+                                    >
+                                        Edit
+                                    </button>
+                                </>
+                            )}
+                        </div>
+                        {insertsAfter(b.path).map(insert => (
+                            <InsertedRow key={insert.tempId} insert={insert} onRemove={() => onRemoveInsert(insert.tempId)} />
+                        ))}
+                        {composingAfter === b.path && (
+                            <InsertComposer
+                                onAdd={(blockType, text) => { onInsert(b.path, blockType, text); setComposingAfter(null); }}
+                                onCancel={() => setComposingAfter(null)}
+                            />
                         )}
                     </div>
                 );
             })}
+            {insertsAfter(null).map(insert => (
+                <InsertedRow key={insert.tempId} insert={insert} onRemove={() => onRemoveInsert(insert.tempId)} />
+            ))}
+            {composingAfter === 'END' ? (
+                <InsertComposer
+                    onAdd={(blockType, text) => { onInsert(null, blockType, text); setComposingAfter(null); }}
+                    onCancel={() => setComposingAfter(null)}
+                />
+            ) : (
+                <button
+                    className="btn btn-ghost"
+                    style={{ fontSize: 12, padding: '6px 10px', marginTop: 4, alignSelf: 'flex-start' }}
+                    onClick={() => setComposingAfter('END')}
+                >
+                    + Add line at end
+                </button>
+            )}
         </div>
     );
 }
@@ -805,6 +933,7 @@ export default function Dashboard() {
     const [allSubmissions, setAllSubmissions] = useState<Submission[]>([]);
     const [subsLoading, setSubsLoading] = useState(false);
     const [pendingEdits, setPendingEdits] = useState<Map<string, { old_value: string; new_value: string }>>(new Map());
+    const [pendingInserts, setPendingInserts] = useState<PendingInsert[]>([]);
     const [draftOrder, setDraftOrder] = useState<string[] | null>(null);
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [docHovered, setDocHovered] = useState<string | null>(null);
@@ -890,9 +1019,13 @@ export default function Dashboard() {
         () => applyPathOrder(baseBlocks, draftOrder),
         [baseBlocks, draftOrder],
     );
-    const previewBlocks = useMemo(
+    const editedBlocks = useMemo(
         () => withPendingEdits(orderedBlocks, pendingEdits),
         [orderedBlocks, pendingEdits],
+    );
+    const previewBlocks = useMemo(
+        () => withPendingInserts(editedBlocks, pendingInserts),
+        [editedBlocks, pendingInserts],
     );
     const reorderPatches = useMemo(
         () => buildReorderPatches(baseBlocks.map(block => block.path), orderedBlocks.map(block => block.path)),
@@ -976,8 +1109,20 @@ export default function Dashboard() {
         setDraftOrder(nextPaths);
     };
 
+    const stageInsert = (afterPath: string | null, blockType: string, text: string) => {
+        setPendingInserts(prev => [
+            ...prev,
+            { tempId: `insert-${Date.now()}-${prev.length}`, afterPath, block_type: blockType, text },
+        ]);
+    };
+
+    const removeInsert = (tempId: string) => {
+        setPendingInserts(prev => prev.filter(insert => insert.tempId !== tempId));
+    };
+
     const discardEdits = () => {
         setPendingEdits(new Map());
+        setPendingInserts([]);
         setDraftOrder(null);
     };
 
@@ -1013,6 +1158,7 @@ export default function Dashboard() {
             await appendPatches(selectedVersionId, stagedPatches as Record<string, unknown>[]);
             await refreshDocs();
             setPendingEdits(new Map());
+            setPendingInserts([]);
             setDraftOrder(null);
         } catch (e: unknown) {
             setApplyError(e instanceof Error ? e.message : 'Failed to apply edits');
@@ -1111,7 +1257,8 @@ export default function Dashboard() {
         old_value,
         new_value,
     }));
-    const stagedPatches = [...editPatches, ...reorderPatches];
+    const insertPatches = buildInsertPatches(pendingInserts);
+    const stagedPatches = [...editPatches, ...reorderPatches, ...insertPatches];
     const pendingCount = stagedPatches.length;
 
     const logout = async () => {
@@ -1565,8 +1712,11 @@ export default function Dashboard() {
                                                 <ContentTab
                                                     blocks={orderedBlocks}
                                                     pendingEdits={pendingEdits}
+                                                    pendingInserts={pendingInserts}
                                                     onEdit={stageEdit}
                                                     onReorder={stageReorder}
+                                                    onInsert={stageInsert}
+                                                    onRemoveInsert={removeInsert}
                                                 />
                                             </div>
                                             <div className="preview-pane">

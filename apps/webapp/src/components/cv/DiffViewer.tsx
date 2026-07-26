@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 import { Patch, StructuredBlock } from '@/libs/api';
 
 const OP_SYMBOL: Record<string, string> = {
-    replace_text: '±', remove_block: '−', reorder_section: '↕', boost_keyword: '+',
+    replace_text: '±', remove_block: '−', reorder_section: '↕', boost_keyword: '+', insert_block: '+',
 };
 
 function PatchRow({ p, dim }: { p: Patch; dim?: boolean }) {
